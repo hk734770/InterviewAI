@@ -26,10 +26,13 @@
         function applyNotebookViewport() {
           var vp = document.getElementById('viewport-meta');
           if (!vp) return;
-          var targetWidth = 1280;
           var isLandscape = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
           var sw = window.screen.width || 0;
           var sh = window.screen.height || 0;
+          var shortSide = Math.min(sw || 9999, sh || 9999);
+          // Kecilkan skala tampilan saat HandPhone posisi miring (Landscape) agar bagian bawah terlihat penuh tanpa terpotong
+          var isMobileLandscape = isLandscape && shortSide > 0 && shortSide <= 540;
+          var targetWidth = isMobileLandscape ? 1580 : 1280;
           var screenWidth = isLandscape ? Math.max(sw, sh) : Math.min(sw, sh);
           if (!screenWidth) screenWidth = window.outerWidth || window.innerWidth || targetWidth;
           if (window.outerWidth > 0 && window.outerWidth < screenWidth) {

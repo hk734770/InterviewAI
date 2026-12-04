@@ -66,6 +66,25 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const isDesktop = typeof window !== 'undefined' && 
     !(/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent));
 
+  const [isMobileLandscape, setIsMobileLandscape] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isDesktop) return;
+    const checkOrientation = () => {
+      const landscape = window.matchMedia
+        ? window.matchMedia('(orientation: landscape)').matches
+        : window.innerWidth > window.innerHeight;
+      setIsMobileLandscape(landscape);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, [isDesktop]);
+
   // Sync initialTarget when opening
   useEffect(() => {
     if (isOpen) {
@@ -487,26 +506,26 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-xl bg-slate-900 border-2 border-slate-700/80 rounded-3xl p-5 sm:p-6 shadow-2xl text-slate-100 max-h-[92dvh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-slate-950/85 backdrop-blur-md animate-fadeIn">
+      <div className="relative w-full max-w-lg bg-slate-900 border-2 border-slate-700/80 rounded-2xl p-3.5 sm:p-4 shadow-2xl text-slate-100 max-h-[94dvh] overflow-y-auto">
         {/* Glow Effects */}
-        <div className="absolute -top-24 -right-24 w-52 h-52 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-52 h-52 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-24 -right-24 w-44 h-44 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-24 w-44 h-44 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
 
         {/* Top Header */}
-        <div className="flex items-center justify-between pb-3.5 border-b border-slate-800">
+        <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
           <div className="flex items-center gap-2">
             {target !== 'select' && (
               <button
                 onClick={handleBackToSelect}
-                className="p-1.5 -ml-1 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-1 -ml-1 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
                 title="Kembali ke pilihan"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             )}
             <div>
-              <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
                 {target === 'select' && 'Pilih Media Bagikan Scorecard'}
                 {target === 'instagram' && 'Bagikan ke Instagram'}
                 {target === 'whatsapp' && (
@@ -519,7 +538,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 )}
               </h3>
               {target === 'whatsapp' && (
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[10.5px] text-slate-400">
                   {isDesktop ? '💻 Terdeteksi: Mode Laptop / WhatsApp Web' : '📱 Terdeteksi: Mode Smartphone / WhatsApp App'}
                 </p>
               )}
@@ -527,16 +546,26 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
+        {/* Info Penting jika HP sedang posisi miring (Landscape) agar menu sistem "Berbagi" bawaan HP tidak memotong ikon WA/IG */}
+        {isMobileLandscape && (
+          <div className="mt-2.5 p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200 flex items-center gap-2 leading-snug">
+            <Smartphone className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              <strong>Tips Layar HP Miring (Landscape):</strong> Putar HP ke posisi <strong>Tegak (Portrait)</strong> saat menekan tombol Bagikan agar ikon WhatsApp &amp; Instagram di menu sistem <em>&quot;Berbagi&quot;</em> bawaan HP terlihat penuh tanpa harus di-scroll.
+            </span>
+          </div>
+        )}
+
         {/* TAHAP 1: PILIHAN UTAMA INSTAGRAM ATAU WHATSAPP */}
         {target === 'select' && (
-          <div className="mt-4 space-y-3.5">
-            <p className="text-xs text-slate-300 leading-relaxed">
+          <div className="mt-3 space-y-2.5">
+            <p className="text-xs text-slate-300 leading-snug">
               Pilih tujuan untuk langsung mengirimkan <strong>Scorecard</strong> milik <strong className="text-white">{candidateName}</strong> beserta tautan aktif:
             </p>
 
@@ -545,25 +574,25 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               onClick={() => {
                 handleSendWhatsApp();
               }}
-              className="w-full flex items-center justify-between p-4 sm:p-4.5 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-teal-950/50 to-slate-900 border-2 border-emerald-500/60 hover:border-emerald-400 transition-all group hover:scale-[1.01] active:scale-[0.99] text-left shadow-xl shadow-emerald-950/50 cursor-pointer ring-2 ring-emerald-500/20"
+              className="w-full flex items-center justify-between p-3 sm:p-3.5 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-teal-950/50 to-slate-900 border-2 border-emerald-500/60 hover:border-emerald-400 transition-all group hover:scale-[1.01] active:scale-[0.99] text-left shadow-xl shadow-emerald-950/50 cursor-pointer ring-2 ring-emerald-500/20"
             >
-              <div className="flex items-center gap-3.5">
-                <div className="w-13 h-13 rounded-2xl bg-gradient-to-tr from-emerald-400 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 shrink-0 group-hover:scale-105 group-hover:rotate-6 transition-transform">
-                  <MessageCircle className="w-8 h-8 text-slate-950 font-black" />
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-emerald-400 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 shrink-0 group-hover:scale-105 transition-transform">
+                  <MessageCircle className="w-6 h-6 text-slate-950 font-black" />
                 </div>
                 <div>
-                  <div className="text-sm sm:text-base font-black text-white group-hover:text-emerald-300 transition-colors flex flex-wrap items-center gap-2">
+                  <div className="text-xs sm:text-sm font-black text-white group-hover:text-emerald-300 transition-colors flex flex-wrap items-center gap-1.5">
                     <span>Bagikan ke WhatsApp</span>
-                    <span className="text-[10px] bg-emerald-400 text-slate-950 px-2.5 py-0.5 rounded-full font-mono font-black shadow animate-pulse">
+                    <span className="text-[9.5px] bg-emerald-400 text-slate-950 px-2 py-0.5 rounded-full font-mono font-black shadow">
                       OTOMATIS LAMPIRKAN GAMBAR 📸
                     </span>
                   </div>
-                  <div className="text-xs text-emerald-200/90 mt-1 font-medium">
-                    File JPG resolusi tinggi (1080x1920) otomatis dilampirkan di chat WhatsApp / WhatsApp Web
+                  <div className="text-[11px] text-emerald-200/90 mt-0.5 font-medium">
+                    File JPG resolusi tinggi (1080x1920) otomatis dilampirkan di chat WhatsApp
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-black text-slate-950 bg-emerald-400 px-3.5 py-2 rounded-xl shrink-0 shadow-md flex items-center gap-1 group-hover:bg-emerald-300">
+              <span className="text-[11px] font-black text-slate-950 bg-emerald-400 px-3 py-1.5 rounded-xl shrink-0 shadow-md">
                 PILIH ➔
               </span>
             </button>
@@ -573,25 +602,25 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               onClick={() => {
                 handleSendInstagram();
               }}
-              className="w-full flex items-center justify-between p-4 rounded-2xl bg-gradient-to-r from-pink-950/40 via-purple-950/30 to-slate-900/60 border border-pink-500/30 hover:border-pink-500/60 transition-all group hover:scale-[1.01] active:scale-[0.99] text-left cursor-pointer"
+              className="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-pink-950/40 via-purple-950/30 to-slate-900/60 border border-pink-500/30 hover:border-pink-500/60 transition-all group hover:scale-[1.01] active:scale-[0.99] text-left cursor-pointer"
             >
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 flex items-center justify-center shadow-lg shadow-pink-500/20 shrink-0 group-hover:scale-105 transition-transform">
-                  <Instagram className="w-6 h-6 text-white" />
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 flex items-center justify-center shadow-lg shadow-pink-500/20 shrink-0 group-hover:scale-105 transition-transform">
+                  <Instagram className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-white group-hover:text-pink-300 transition-colors flex flex-wrap items-center gap-2">
+                  <div className="text-xs sm:text-sm font-bold text-white group-hover:text-pink-300 transition-colors flex flex-wrap items-center gap-1.5">
                     <span>Bagikan ke Instagram Story / DM</span>
-                    <span className="text-[10px] bg-pink-500/20 text-pink-300 border border-pink-500/40 px-2 py-0.5 rounded-full font-mono font-bold">
+                    <span className="text-[9.5px] bg-pink-500/20 text-pink-300 border border-pink-500/40 px-2 py-0.5 rounded-full font-mono font-bold">
                       OTOMATIS LAMPIRKAN SCORECARD 📸
                     </span>
                   </div>
-                  <div className="text-xs text-slate-400 mt-0.5">
+                  <div className="text-[11px] text-slate-400 mt-0.5">
                     Kirim Scorecard (JPG 1080x1920) &amp; link aktif ke Instagram Story atau DM
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-semibold text-pink-400 bg-pink-500/10 px-2.5 py-1 rounded-lg border border-pink-500/20 shrink-0">
+              <span className="text-[11px] font-semibold text-pink-400 bg-pink-500/10 px-2.5 py-1 rounded-lg border border-pink-500/20 shrink-0">
                 Pilih
               </span>
             </button>
@@ -612,11 +641,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         {/* TAHAP 2A: FORM INSTAGRAM DENGAN LAMPIRAN SCORECARD GABUNGAN & LINK AKTIF */}
         {target === 'instagram' && (
-          <form onSubmit={handleSendInstagram} className="mt-4 space-y-4">
+          <form onSubmit={handleSendInstagram} className="mt-3 space-y-2.5">
             {/* Kartu Gambar Scorecard Gabungan (Teks Evaluasi STAR + Scorecard) untuk Instagram */}
-            <div className="p-4 rounded-2xl bg-slate-950 border-2 border-pink-500/40 flex items-center gap-3.5 shadow-lg relative overflow-hidden">
+            <div className="p-3 rounded-2xl bg-slate-950 border-2 border-pink-500/40 flex items-center gap-3 shadow-lg relative overflow-hidden">
               <div 
-                className="w-20 h-44 rounded-xl overflow-hidden bg-slate-800 border-2 border-pink-500/50 shrink-0 relative flex items-center justify-center shadow-md group"
+                className="w-16 h-32 rounded-xl overflow-hidden bg-slate-800 border-2 border-pink-500/50 shrink-0 relative flex items-center justify-center shadow-md group"
                 title="Klik tulisan https://interview-ai-wheat-one.vercel.app pada Scorecard untuk langsung membuka aplikasi"
               >
                 {jpgPreviewUrl ? (
@@ -750,11 +779,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         {/* TAHAP 2B: FORM WHATSAPP DENGAN LAMPIRAN SCORECARD GABUNGAN & LINK AKTIF */}
         {target === 'whatsapp' && (
-          <div className="mt-4 space-y-4">
+          <div className="mt-3 space-y-2.5">
             {/* Kartu Gambar Scorecard Gabungan (Teks Evaluasi STAR + Scorecard) */}
-            <div className="p-4 rounded-2xl bg-slate-950 border-2 border-emerald-500/40 flex items-center gap-3.5 shadow-lg relative overflow-hidden">
+            <div className="p-3 rounded-2xl bg-slate-950 border-2 border-emerald-500/40 flex items-center gap-3 shadow-lg relative overflow-hidden">
               <div 
-                className="w-20 h-44 rounded-xl overflow-hidden bg-slate-800 border-2 border-emerald-500/50 shrink-0 relative flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing group"
+                className="w-16 h-32 rounded-xl overflow-hidden bg-slate-800 border-2 border-emerald-500/50 shrink-0 relative flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing group"
                 title="Klik tulisan https://interview-ai-wheat-one.vercel.app pada Scorecard untuk langsung membuka aplikasi"
                 draggable
                 onDragStart={(e) => {
@@ -905,9 +934,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             )}
 
             {/* Form Input Nomor HP WhatsApp & Tombol Eksekusi */}
-            <form onSubmit={handleSendWhatsApp} className="space-y-3.5">
+            <form onSubmit={handleSendWhatsApp} className="space-y-2.5">
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1.5 flex items-center justify-between">
+                <label className="block text-xs font-bold text-slate-300 mb-1 flex items-center justify-between">
                   <span>Nomor HP WhatsApp Tujuan:</span>
                   <span className="text-[10px] text-cyan-400 font-medium">Bisa dikosongkan (pilih kontak di WA)</span>
                 </label>
@@ -920,26 +949,26 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     value={waPhone}
                     onChange={(e) => setWaPhone(e.target.value)}
                     placeholder="contoh: 08123456789 atau kosongkan untuk pilih kontak langsung"
-                    className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
+                    className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
                   />
                 </div>
               </div>
 
               {feedbackMsg && (
-                <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-start gap-2 shadow-inner">
+                <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-start gap-2 shadow-inner">
                   <Check className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
                   <span className="leading-snug">{feedbackMsg}</span>
                 </div>
               )}
 
-              {/* Tombol Eksekusi Kirim WhatsApp: Super Besar, Menarik & Jelas */}
-              <div className="pt-1 space-y-2.5">
+              {/* Tombol Eksekusi Kirim WhatsApp: Kompak & Jelas */}
+              <div className="pt-0.5 space-y-2">
                 <button
                   type="submit"
-                  className="w-full group relative flex items-center justify-center gap-3 py-4 sm:py-4.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:from-emerald-300 hover:via-teal-300 hover:to-cyan-300 text-slate-950 font-black text-sm sm:text-base shadow-2xl shadow-emerald-500/40 border-2 border-white/90 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer ring-4 ring-emerald-400/25"
+                  className="w-full group relative flex items-center justify-center gap-2.5 py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:from-emerald-300 hover:via-teal-300 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm shadow-xl shadow-emerald-500/40 border-2 border-white/90 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer ring-2 ring-emerald-400/25"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-slate-950/15 flex items-center justify-center text-xl shrink-0 group-hover:rotate-12 transition-transform">
-                    <Paperclip className="w-5 h-5 text-slate-950" />
+                  <div className="w-8 h-8 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0 group-hover:rotate-12 transition-transform">
+                    <Paperclip className="w-4 h-4 text-slate-950" />
                   </div>
                   <div className="text-left leading-tight">
                     <div className="flex items-center gap-2">
