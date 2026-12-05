@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { JobFieldId } from '../types/interview';
 import { STAR_REPORT_METRICS, getQuestionsForField, JOB_FIELDS } from '../data/mockData';
 import { evaluateInterviewAnswers, evaluateSingleAnswer } from '../utils/evaluationEngine';
+import { exportSTARReportToPDF } from '../utils/pdfExport';
 import { 
   Download, 
   Share2, 
@@ -39,6 +40,7 @@ export const S05STARReport: React.FC<S05STARReportProps> = ({
 }) => {
   const [expandedQuestion, setExpandedQuestion] = useState<number | null>(3);
   const [isCopiedLink, setIsCopiedLink] = useState(false);
+  const [isPdfDownloaded, setIsPdfDownloaded] = useState(false);
 
   const fieldObj = JOB_FIELDS.find((f) => f.id === selectedField) || JOB_FIELDS[1];
   const fieldQuestions = getQuestionsForField(selectedField);
@@ -62,17 +64,18 @@ export const S05STARReport: React.FC<S05STARReportProps> = ({
   };
 
   const handleDownloadPDF = () => {
-    const vp = document.getElementById('viewport-meta');
-    const prevContent = vp ? vp.getAttribute('content') : null;
-    if (vp) {
-      vp.setAttribute('content', 'width=device-width, initial-scale=1.0');
-    }
-    setTimeout(() => {
+    try {
+      exportSTARReportToPDF({
+        candidateName: candidateName || 'Johan',
+        selectedField,
+        candidateAnswers,
+      });
+      setIsPdfDownloaded(true);
+      setTimeout(() => setIsPdfDownloaded(false), 3000);
+    } catch (err) {
+      console.error('PDF export fallback to print:', err);
       window.print();
-      if (vp && prevContent) {
-        vp.setAttribute('content', prevContent);
-      }
-    }, 50);
+    }
   };
 
   return (
@@ -114,11 +117,26 @@ export const S05STARReport: React.FC<S05STARReportProps> = ({
             <span>Scorecard Gaul 9:16</span>
           </button>
           <button
+            type="button"
             onClick={handleDownloadPDF}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 print:px-3 print:py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+            title="Unduh Laporan Evaluasi STAR dalam format PDF"
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 print:px-3 print:py-1.5 rounded-xl border text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+              isPdfDownloaded
+                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-200'
+            }`}
           >
-            <Download className="w-4 h-4 text-cyan-400" />
-            <span>PDF</span>
+            {isPdfDownloaded ? (
+              <>
+                <Check className="w-4 h-4 text-emerald-400" />
+                <span>PDF Terunduh!</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4 text-cyan-400" />
+                <span>PDF</span>
+              </>
+            )}
           </button>
           <button
             onClick={handleShareLink}
