@@ -35,6 +35,13 @@ import {
   Timer
 } from 'lucide-react';
 import { playSuccessDing, playTestChime, playWarningTone } from '../utils/soundEffects';
+import {
+  isHandPhoneBrowser,
+  getSpeechRecognitionCtor,
+  extractLiveSessionTranscript,
+  mergeSmartSpeechSegments,
+  WordByWordLiveStreamer,
+} from '../utils/speechToText';
 
 interface S03SimulationProps {
   candidateName: string;
@@ -74,6 +81,9 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
   const [isInterviewerSpeaking, setIsInterviewerSpeaking] = useState(true);
   const [isCandidateSpeaking, setIsCandidateSpeaking] = useState(false);
   const [candidateSpeechText, setCandidateSpeechText] = useState('');
+  const [liveInterimWords, setLiveInterimWords] = useState('');
+  const [isSttListening, setIsSttListening] = useState(false);
+  const [sttNeedsTap, setSttNeedsTap] = useState(false);
   const [silenceCountdown, setSilenceCountdown] = useState<number | null>(null);
   const [candidateAnswersHistory, setCandidateAnswersHistory] = useState<{ [index: number]: string }>({});
   const [videoReplayTrigger, setVideoReplayTrigger] = useState(0);
@@ -86,6 +96,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
   const pipVideoRef = useRef<HTMLVideoElement>(null);
   const galleryVideoRef = useRef<HTMLVideoElement>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const answerTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const audioStreamRef = useRef<MediaStream | null>(null);
   const videoStreamRef = useRef<MediaStream | null>(null);
@@ -95,6 +106,21 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
   const recognitionRef = useRef<any>(null);
   const isMicActiveRef = useRef<boolean>(true);
   const isMutedRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const sttNeedsTapRef = useRef<boolean>(false);
+  const recognitionStartTsRef = useRef<number>(0);
+  const wordStreamerRef = useRef<WordByWordLiveStreamer | null>(null);
+  const speakingDecayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentQuestionIndexRef = useRef<number>(currentQuestionIndex);
+  const onSaveAnswerRef = useRef(onSaveAnswer);
+
+  useEffect(() => {
+    currentQuestionIndexRef.current = currentQuestionIndex;
+  }, [currentQuestionIndex]);
+
+  useEffect(() => {
+    onSaveAnswerRef.current = onSaveAnswer;
+  }, [onSaveAnswer]);
 
   useEffect(() => {
     isMicActiveRef.current = isMicActive;
@@ -143,19 +169,24 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
     }
   };
 
-  // Fungsi hitung mundur jika kandidat belum berbicara (diberi waktu 8 detik agar kandidat santai mulai menjawab)
+  // Fungsi hitung mundur jika kandidat belum berbicara (diberi waktu 14 detik agar kandidat santai mulai menjawab di HandPhone)
   const startSilenceCountdown = () => {
     if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
     if (silenceIntervalRef.current) clearInterval(silenceIntervalRef.current);
 
-    if (hasCandidateAnsweredRef.current || candidateSpeechTextRef.current.trim()) return;
+    if (hasCandidateAnsweredRef.current || candidateSpeechTextRef.current.trim() || sttNeedsTapRef.current) return;
 
-    let secondsLeft = 8;
-    setSilenceCountdown(8);
+    let secondsLeft = 14;
+    setSilenceCountdown(14);
 
     silenceIntervalRef.current = setInterval(() => {
       secondsLeft -= 1;
-      if (secondsLeft > 0 && !hasCandidateAnsweredRef.current && !candidateSpeechTextRef.current.trim()) {
+      if (
+        secondsLeft > 0 &&
+        !hasCandidateAnsweredRef.current &&
+        !candidateSpeechTextRef.current.trim() &&
+        !sttNeedsTapRef.current
+      ) {
         setSilenceCountdown(secondsLeft);
       } else {
         if (silenceIntervalRef.current) clearInterval(silenceIntervalRef.current);
@@ -167,51 +198,81 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
       if (silenceIntervalRef.current) clearInterval(silenceIntervalRef.current);
       setSilenceCountdown(null);
 
-      if (!hasCandidateAnsweredRef.current && !candidateSpeechTextRef.current.trim()) {
+      if (
+        !hasCandidateAnsweredRef.current &&
+        !candidateSpeechTextRef.current.trim() &&
+        !sttNeedsTapRef.current
+      ) {
         speakQuestion(true);
       }
-    }, 8000);
+    }, 14000);
   };
 
   // Deteksi apakah aplikasi sedang dibuka di HandPhone / Smartphone (termasuk saat viewport 1280 aktif)
-  const isHandPhoneDevice = () => {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-    const ua = navigator.userAgent || navigator.vendor || (window as any).opera || '';
-    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
-    const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    const isSmallScreen = typeof window.screen !== 'undefined' && Math.min(window.screen.width || 9999, window.screen.height || 9999) <= 900;
-    const hasTouch = 'ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
-    return Boolean(isMobileUA || (hasTouch && (isCoarsePointer || isSmallScreen)));
+  const isHandPhoneDevice = () => isHandPhoneBrowser();
+
+  const pulseCandidateSpeakingActivity = (baseLevel = 76) => {
+    setIsCandidateSpeaking(true);
+    const level = Math.min(100, Math.max(62, baseLevel + Math.floor(Math.random() * 20)));
+    setMicAudioLevel(level);
+    setDecibelLevel(Math.min(88, Math.max(58, Math.round(44 + (level / 100) * 40))));
+
+    if (speakingDecayTimerRef.current) {
+      clearTimeout(speakingDecayTimerRef.current);
+    }
+    speakingDecayTimerRef.current = setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setIsCandidateSpeaking(false);
+      setLiveInterimWords('');
+      setMicAudioLevel(24);
+      setDecibelLevel(38);
+    }, 700);
   };
 
-  // FUNGSI INTI: INISIALISASI SPEECH RECOGNITION FRESH SETIAP SAAT (Berfungsi sama di HandPhone & Notebook)
-  const startFreshRecognition = () => {
+  // FUNGSI INTI: SPEECH RECOGNITION SUPER PEKA & LIVE KATA DEMI KATA (Optimal di Browser HandPhone & Desktop)
+  const startFreshRecognition = (forceRestart = false) => {
     try {
-      if (typeof window === 'undefined') return;
+      if (typeof window === 'undefined' || !isMountedRef.current) return;
 
-      const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const SpeechRecognitionClass = getSpeechRecognitionCtor();
       if (!SpeechRecognitionClass) return;
 
       if (isMutedRef.current || isInterviewerSpeakingRef.current) return;
-      if (isRecognitionRunningRef.current || isRecognitionStartingRef.current) return;
+
+      // Jika percobaan start sebelumnya macet > 2 detik di browser HP, paksa buka kunci agar bisa start ulang
+      if (
+        isRecognitionStartingRef.current &&
+        Date.now() - recognitionStartTsRef.current > 2000
+      ) {
+        isRecognitionStartingRef.current = false;
+      }
+
+      if (!forceRestart && (isRecognitionRunningRef.current || isRecognitionStartingRef.current)) {
+        return;
+      }
 
       isRecognitionStartingRef.current = true;
+      recognitionStartTsRef.current = Date.now();
 
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onstart = null;
+          recognitionRef.current.onaudiostart = null;
+          recognitionRef.current.onsoundstart = null;
+          recognitionRef.current.onspeechstart = null;
+          recognitionRef.current.onspeechend = null;
           recognitionRef.current.onresult = null;
           recognitionRef.current.onend = null;
           recognitionRef.current.onerror = null;
           recognitionRef.current.abort();
         } catch (_) {}
         recognitionRef.current = null;
+        isRecognitionRunningRef.current = false;
       }
 
       const onHandPhone = isHandPhoneDevice();
 
-      // Pada HandPhone, lepaskan stream getUserMedia audio mentah saat SpeechRecognition berjalan
-      // agar mikrofon tidak terkunci (exclusive hardware mic lock) dan speaker tetap mode Loudspeaker
+      // Pada HandPhone, lepaskan stream getUserMedia audio mentah agar mikrofon eksklusif penuh (sensitivitas AGC maksimal)
       if (onHandPhone && audioStreamRef.current) {
         audioStreamRef.current.getAudioTracks().forEach((t) => t.stop());
         audioStreamRef.current = null;
@@ -219,9 +280,13 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
 
       const recognition = new SpeechRecognitionClass();
       recognitionRef.current = recognition;
-      recognition.continuous = !onHandPhone;
+      // Continuous = true + interimResults = true + maxAlternatives = 5 membuat mic HP jauh lebih peka & tanpa jeda putus
+      recognition.continuous = true;
       recognition.interimResults = true;
+      recognition.maxAlternatives = 5;
       recognition.lang = 'id-ID';
+
+      let hadSpeechThisSession = false;
 
       const startTimeout = setTimeout(() => {
         isRecognitionStartingRef.current = false;
@@ -231,58 +296,54 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
         clearTimeout(startTimeout);
         isRecognitionRunningRef.current = true;
         isRecognitionStartingRef.current = false;
+        sttNeedsTapRef.current = false;
+        setSttNeedsTap(false);
+        setIsSttListening(true);
+      };
+
+      recognition.onaudiostart = () => {
+        isRecognitionRunningRef.current = true;
+        isRecognitionStartingRef.current = false;
+        sttNeedsTapRef.current = false;
+        setSttNeedsTap(false);
+        setIsSttListening(true);
       };
 
       recognition.onsoundstart = () => {
-        setIsCandidateSpeaking(true);
-        setMicAudioLevel(68 + Math.floor(Math.random() * 22));
-        setDecibelLevel(64 + Math.floor(Math.random() * 14));
+        markCandidateAnswered();
+        pulseCandidateSpeakingActivity(70);
       };
 
       recognition.onspeechstart = () => {
+        hadSpeechThisSession = true;
         markCandidateAnswered();
-        setIsCandidateSpeaking(true);
-        setMicAudioLevel(75 + Math.floor(Math.random() * 20));
-        setDecibelLevel(68 + Math.floor(Math.random() * 15));
+        pulseCandidateSpeakingActivity(80);
       };
 
       recognition.onspeechend = () => {
-        setIsCandidateSpeaking(false);
-        setMicAudioLevel(22);
-        setDecibelLevel(38);
+        setLiveInterimWords('');
       };
 
       recognition.onresult = (event: any) => {
-        let currentSessionFinal = '';
-        let interim = '';
-        for (let i = 0; i < event.results.length; ++i) {
-          const piece = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            currentSessionFinal += (currentSessionFinal ? ' ' : '') + piece.trim();
-          } else {
-            interim += (interim ? ' ' : '') + piece.trim();
-          }
-        }
-        const sessionPieces = onHandPhone
-          ? (currentSessionFinal || interim).trim()
-          : [currentSessionFinal, interim].filter(Boolean).join(' ').trim();
+        hadSpeechThisSession = true;
+        const { sessionFullText, liveInterimText } = extractLiveSessionTranscript(event.results);
         const base = accumulatedFinalTextRef.current.trim();
-        let fullText = '';
-        if (base && sessionPieces) {
-          fullText = `${base} ${sessionPieces}`;
-        } else {
-          fullText = base || sessionPieces;
-        }
-        fullText = fullText.replace(/\s+/g, ' ').trim();
+        const fullText = mergeSmartSpeechSegments(base, sessionFullText);
+
+        setLiveInterimWords(liveInterimText);
 
         if (fullText) {
           markCandidateAnswered();
           candidateSpeechTextRef.current = fullText;
-          setCandidateSpeechText(fullText);
-          setIsCandidateSpeaking(true);
-          setMicAudioLevel(72 + Math.floor(Math.random() * 24));
-          setDecibelLevel(66 + Math.floor(Math.random() * 16));
-          onSaveAnswer?.(currentQuestionIndex, fullText);
+          pulseCandidateSpeakingActivity(liveInterimText ? 84 : 78);
+          onSaveAnswerRef.current?.(currentQuestionIndexRef.current, fullText);
+
+          // Tampilkan kata demi kata secara live (0ms untuk 1 kata baru, alirkan tiap 28ms bila paket multi-kata masuk sekaligus)
+          if (wordStreamerRef.current) {
+            wordStreamerRef.current.pushTarget(fullText);
+          } else {
+            setCandidateSpeechText(fullText);
+          }
         }
       };
 
@@ -290,15 +351,25 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
         clearTimeout(startTimeout);
         isRecognitionRunningRef.current = false;
         isRecognitionStartingRef.current = false;
+        setIsSttListening(false);
+        setLiveInterimWords('');
+
         if (candidateSpeechTextRef.current.trim()) {
           accumulatedFinalTextRef.current = candidateSpeechTextRef.current.trim();
         }
-        // Pada Notebook otomatis sambung terus; pada HandPhone tidak melakukan loop timer kosong
-        // agar tidak memicu bunyi "beep / ding" berulang saat kandidat sedang diam
-        if (!onHandPhone && isMicActiveRef.current && !isMutedRef.current && !isInterviewerSpeakingRef.current) {
+
+        // Sambung ulang otomatis baik di HandPhone maupun Desktop agar mikrofon tetap sangat peka tanpa mati sendiri
+        if (
+          isMountedRef.current &&
+          isMicActiveRef.current &&
+          !isMutedRef.current &&
+          !isInterviewerSpeakingRef.current &&
+          !sttNeedsTapRef.current
+        ) {
+          const delayMs = hadSpeechThisSession ? 35 : 160;
           setTimeout(() => {
             startFreshRecognition();
-          }, 150);
+          }, delayMs);
         }
       };
 
@@ -306,14 +377,37 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
         clearTimeout(startTimeout);
         isRecognitionRunningRef.current = false;
         isRecognitionStartingRef.current = false;
-        if (err?.error === 'audio-capture' && audioStreamRef.current) {
+        setIsSttListening(false);
+
+        const code = err?.error || '';
+        if (code === 'audio-capture' && audioStreamRef.current) {
           audioStreamRef.current.getAudioTracks().forEach((t) => t.stop());
           audioStreamRef.current = null;
         }
-        if (!onHandPhone && err?.error !== 'aborted' && err?.error !== 'not-allowed' && isMicActiveRef.current && !isMutedRef.current && !isInterviewerSpeakingRef.current) {
+
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          sttNeedsTapRef.current = true;
+          setSttNeedsTap(true);
+          if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
+          if (silenceIntervalRef.current) clearInterval(silenceIntervalRef.current);
+          setSilenceCountdown(null);
+          return;
+        }
+
+        if (candidateSpeechTextRef.current.trim()) {
+          accumulatedFinalTextRef.current = candidateSpeechTextRef.current.trim();
+        }
+
+        if (
+          code !== 'aborted' &&
+          isMountedRef.current &&
+          isMicActiveRef.current &&
+          !isMutedRef.current &&
+          !isInterviewerSpeakingRef.current
+        ) {
           setTimeout(() => {
             startFreshRecognition();
-          }, 350);
+          }, code === 'no-speech' ? 140 : 260);
         }
       };
 
@@ -322,11 +416,13 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
       } catch (err) {
         isRecognitionRunningRef.current = false;
         isRecognitionStartingRef.current = false;
+        setIsSttListening(false);
         console.warn('Recognition start notice:', err);
       }
     } catch (e) {
       isRecognitionRunningRef.current = false;
       isRecognitionStartingRef.current = false;
+      setIsSttListening(false);
       console.warn('SpeechRecognition setup notice:', e);
     }
   };
@@ -337,14 +433,16 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
     isInterviewerSpeakingRef.current = false;
     setIsCandidateSpeaking(false);
     setTimeout(() => {
-      startFreshRecognition();
-    }, 120);
+      startFreshRecognition(true);
+    }, 25);
     startSilenceCountdown();
   };
 
   const handleInterviewerVideoPlay = () => {
     setIsInterviewerSpeaking(true);
     isInterviewerSpeakingRef.current = true;
+    setIsSttListening(false);
+    setLiveInterimWords('');
     // Pada HandPhone, lepaskan stream audio mic saat video interviewer berputar agar suara video keluar penuh di Loudspeaker
     if (isHandPhoneDevice() && audioStreamRef.current) {
       audioStreamRef.current.getAudioTracks().forEach((t) => t.stop());
@@ -356,7 +454,9 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
         recognitionRef.current.onerror = null;
         recognitionRef.current.abort();
       } catch (_) {}
+      recognitionRef.current = null;
       isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
     }
   };
 
@@ -468,22 +568,31 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
     accumulatedFinalTextRef.current = existing;
     voiceFramesRef.current = 0;
     setCandidateSpeechText(existing);
+    setLiveInterimWords('');
+    wordStreamerRef.current?.reset(existing);
 
     // Tandai interviewer sedang berbicara sejak awal soal agar SpeechRecognition tidak menyala sebelum video selesai
     setIsInterviewerSpeaking(true);
     isInterviewerSpeakingRef.current = true;
+    setIsSttListening(false);
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
         recognitionRef.current.onerror = null;
         recognitionRef.current.abort();
       } catch (_) {}
+      recognitionRef.current = null;
       isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
     }
 
     if (!audioStreamRef.current) {
       activateMicrophone();
     }
+
+    setTimeout(() => {
+      transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 150);
 
     return () => {
       if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
@@ -492,8 +601,8 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
         window.speechSynthesis.cancel();
       }
       const cur = candidateSpeechTextRef.current.trim();
-      if (cur && onSaveAnswer) {
-        onSaveAnswer(currentQuestionIndex, cur);
+      if (cur && onSaveAnswerRef.current) {
+        onSaveAnswerRef.current(currentQuestionIndex, cur);
       }
     };
   }, [currentQuestionIndex]);
@@ -630,6 +739,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
 
       const videoStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
         video: {
           width: { ideal: 640 },
           height: { ideal: 480 },
@@ -664,28 +774,60 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
     }
   };
 
-  // Otomatis aktifkan mikrofon dan kamera saat masuk ke S03, serta pasang pendengar auto-refresh
+  // Otomatis aktifkan mikrofon, streamer kata demi kata, kamera, serta watchdog auto-reconnect di HandPhone & Desktop
   useEffect(() => {
+    isMountedRef.current = true;
+
+    wordStreamerRef.current = new WordByWordLiveStreamer((shownText) => {
+      setCandidateSpeechText(shownText);
+      // Auto-scroll textarea agar kata-kata terbaru selalu terlihat secara live di layar HandPhone
+      requestAnimationFrame(() => {
+        if (answerTextareaRef.current) {
+          answerTextareaRef.current.scrollTop = answerTextareaRef.current.scrollHeight;
+        }
+      });
+    }, 28);
+
     activateMicrophone();
     activateCamera();
+
+    // Watchdog tiap 1.2 detik: memastikan di HandPhone maupun Desktop mikrofon tidak pernah mati diam-diam saat giliran kandidat bicara
+    const sttKeepAliveWatchdog = setInterval(() => {
+      if (
+        isMountedRef.current &&
+        isMicActiveRef.current &&
+        !isMutedRef.current &&
+        !isInterviewerSpeakingRef.current &&
+        !sttNeedsTapRef.current &&
+        !isRecognitionRunningRef.current &&
+        !isRecognitionStartingRef.current
+      ) {
+        startFreshRecognition();
+      }
+    }, 1200);
 
     const handleFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
           audioCtxRef.current.resume().catch(() => {});
         }
-        if (!isHandPhoneDevice() && !isMutedRef.current && isMicActiveRef.current && !isInterviewerSpeakingRef.current) {
+        if (!isMutedRef.current && isMicActiveRef.current && !isInterviewerSpeakingRef.current) {
           startFreshRecognition();
         }
       }
     };
 
+    // Penting di HandPhone: setiap sentuhan langsung mengaktifkan SpeechRecognition secara sinkron dalam konteks user gesture
     const handleGlobalClickToResume = () => {
       if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {});
       }
-      if (!isMutedRef.current && isMicActiveRef.current && !isRecognitionRunningRef.current && !isInterviewerSpeakingRef.current) {
-        startFreshRecognition();
+      if (!isMutedRef.current && isMicActiveRef.current && !isInterviewerSpeakingRef.current) {
+        if (sttNeedsTapRef.current || !isRecognitionRunningRef.current) {
+          sttNeedsTapRef.current = false;
+          setSttNeedsTap(false);
+          startFreshRecognition(true);
+        }
       }
     };
 
@@ -693,13 +835,20 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
     window.addEventListener('focus', handleFocusOrVisible);
     window.addEventListener('click', handleGlobalClickToResume, { passive: true });
     window.addEventListener('touchstart', handleGlobalClickToResume, { passive: true });
+    window.addEventListener('pointerdown', handleGlobalClickToResume, { passive: true });
 
     return () => {
+      isMountedRef.current = false;
       isMicActiveRef.current = false;
+      clearInterval(sttKeepAliveWatchdog);
+      if (speakingDecayTimerRef.current) clearTimeout(speakingDecayTimerRef.current);
+      wordStreamerRef.current?.destroy();
+      wordStreamerRef.current = null;
       window.removeEventListener('visibilitychange', handleFocusOrVisible);
       window.removeEventListener('focus', handleFocusOrVisible);
       window.removeEventListener('click', handleGlobalClickToResume);
       window.removeEventListener('touchstart', handleGlobalClickToResume);
+      window.removeEventListener('pointerdown', handleGlobalClickToResume);
 
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (audioStreamRef.current) audioStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -745,14 +894,18 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
   const seconds = secondsElapsed % 60;
   const timeFormatted = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 
-  // FUNGSI INTI: AKTIFKAN MICROPHONE & RUBAH SUARA MENJADI TEKS DARI KOLOM INTERVIEWEE
-  const handleActivateMicAndSTT = async () => {
+  // FUNGSI INTI: AKTIFKAN MICROPHONE & RUBAH SUARA MENJADI TEKS SECARA SINKRON (Tanpa await sebelum recognition.start agar langsung peka di HandPhone)
+  const handleActivateMicAndSTT = () => {
     try {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
+      // Hentikan video interviewer seketika jika user menekan tombol bicara lebih awal
       setIsInterviewerSpeaking(false);
       isInterviewerSpeakingRef.current = false;
+      sttNeedsTapRef.current = false;
+      setSttNeedsTap(false);
+
       if (silenceTimeoutRef.current) {
         clearTimeout(silenceTimeoutRef.current);
         silenceTimeoutRef.current = null;
@@ -768,23 +921,24 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
       setIsMicActive(true);
       isMicActiveRef.current = true;
 
-      if (!audioStreamRef.current) {
-        await activateMicrophone();
-      }
-
-      if (audioStreamRef.current) {
-        audioStreamRef.current.getAudioTracks().forEach((track) => {
-          track.enabled = true;
-        });
-      }
-
-      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-        await audioCtxRef.current.resume();
-      }
-
+      // PENTING DI HANDPHONE: panggil startFreshRecognition(true) secara SINKRON pada tick event klik/sentuh!
       isRecognitionRunningRef.current = false;
       isRecognitionStartingRef.current = false;
-      startFreshRecognition();
+      startFreshRecognition(true);
+
+      // Untuk Desktop saja, nyalakan analyser audio di latar belakang tanpa memblokir gesture
+      if (!isHandPhoneDevice()) {
+        if (!audioStreamRef.current) {
+          activateMicrophone().catch(() => {});
+        } else {
+          audioStreamRef.current.getAudioTracks().forEach((track) => {
+            track.enabled = true;
+          });
+        }
+        if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      }
     } catch (err) {
       console.warn('Aktifkan mic error:', err);
     }
@@ -792,7 +946,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
 
   const handleToggleMute = () => {
     if (!isMicActive) {
-      activateMicrophone();
+      handleActivateMicAndSTT();
       return;
     }
     const nextMuted = !isMuted;
@@ -810,11 +964,16 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
           recognitionRef.current.onerror = null;
           recognitionRef.current.abort();
         } catch (_) {}
+        recognitionRef.current = null;
       }
       isRecognitionRunningRef.current = false;
       isRecognitionStartingRef.current = false;
+      setIsSttListening(false);
+      setLiveInterimWords('');
     } else {
-      startFreshRecognition();
+      sttNeedsTapRef.current = false;
+      setSttNeedsTap(false);
+      startFreshRecognition(true);
     }
   };
 
@@ -845,6 +1004,8 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
       return;
     }
 
+    // Pastikan semua kata yang sedang mengalir di streamer langsung di-flush penuh sebelum simpan
+    wordStreamerRef.current?.flushImmediate();
     // Rekam jawaban riil interviewee untuk pertanyaan saat ini jika ada
     const currentAnswer = candidateSpeechTextRef.current.trim();
     const updatedAnswers = {
@@ -1016,6 +1177,40 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                   />
                 </div>
 
+                {/* LIVE SUBTITLE / CLOSED CAPTION KATA DEMI KATA DI LAYAR VIDEO (Sangat jelas saat dibuka di HandPhone) */}
+                {!isInterviewerSpeaking && (candidateSpeechText.trim() || isCandidateSpeaking || sttNeedsTap) && (
+                  <div className="absolute bottom-14 left-3 right-44 sm:right-52 z-30 pointer-events-auto">
+                    {sttNeedsTap ? (
+                      <button
+                        type="button"
+                        onTouchStart={() => {
+                          if (!isRecognitionRunningRef.current || sttNeedsTapRef.current || isInterviewerSpeakingRef.current) {
+                            handleActivateMicAndSTT();
+                          }
+                        }}
+                        onClick={handleActivateMicAndSTT}
+                        className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-emerald-600/95 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-2xl border border-emerald-300/60 flex items-center gap-2 animate-pulse"
+                      >
+                        <Mic className="w-4 h-4 shrink-0" />
+                        <span>Ketuk Sekali untuk Mulai Bicara (Live Kata demi Kata)</span>
+                      </button>
+                    ) : (
+                      <div className="px-3 py-2 rounded-xl bg-slate-950/90 backdrop-blur-md border border-emerald-500/50 shadow-2xl">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 font-bold mb-0.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                          <span>LIVE TRANSKRIP SUARA ANDA ({candidateName || 'Kandidat'}):</span>
+                        </div>
+                        <p className="text-xs sm:text-sm font-semibold text-white leading-snug break-words">
+                          {candidateSpeechText.trim()
+                            ? candidateSpeechText.trim().split(/\s+/).slice(-22).join(' ')
+                            : 'Mendengarkan kata pertama Anda...'}
+                          <span className="inline-block w-1.5 h-3.5 ml-1 align-middle bg-emerald-400 animate-pulse rounded-sm" />
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Jessica Pratama Zoom Name Badge */}
                 <div className="absolute bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950/85 backdrop-blur-md border border-slate-800 text-xs text-white font-medium shadow-xl">
                   <div className="flex items-center gap-1">
@@ -1180,6 +1375,19 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                     </div>
                   )}
 
+                  {/* Live Subtitle Kata demi Kata di Gallery View */}
+                  {!isInterviewerSpeaking && (candidateSpeechText.trim() || isCandidateSpeaking) && (
+                    <div className="absolute bottom-12 left-3 right-3 z-30 px-2.5 py-1.5 rounded-lg bg-slate-950/90 backdrop-blur-md border border-emerald-500/50 text-xs text-white font-semibold shadow-xl">
+                      <span className="text-emerald-400 font-mono text-[10px] mr-1.5">● LIVE:</span>
+                      <span>
+                        {candidateSpeechText.trim()
+                          ? candidateSpeechText.trim().split(/\s+/).slice(-18).join(' ')
+                          : 'Mendengarkan...'}
+                      </span>
+                      <span className="inline-block w-1.5 h-3 ml-1 align-middle bg-emerald-400 animate-pulse rounded-sm" />
+                    </div>
+                  )}
+
                   {/* Name badge in Gallery View */}
                   <div className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950/80 backdrop-blur-md text-xs text-white font-medium border border-slate-800">
                     <button onClick={handleToggleMute} className="flex items-center gap-1">
@@ -1304,63 +1512,99 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        onTouchStart={() => {
+                          if (!isRecognitionRunningRef.current || sttNeedsTapRef.current || isInterviewerSpeakingRef.current) {
+                            handleActivateMicAndSTT();
+                          }
+                        }}
                         onClick={handleActivateMicAndSTT}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shadow-md active:scale-95 ${
-                          !isMuted && isMicActive
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shadow-md active:scale-95 cursor-pointer ${
+                          sttNeedsTap
+                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-pulse'
+                            : isInterviewerSpeaking
+                            ? 'bg-cyan-600/30 hover:bg-cyan-600/45 text-cyan-200 border border-cyan-400/50'
+                            : !isMuted && isMicActive
                             ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40'
                             : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/50 animate-pulse'
                         }`}
-                        title="Klik untuk mengaktifkan mikrofon dan merubah suara Anda menjadi teks"
+                        title="Klik untuk mengaktifkan mikrofon super peka dan merubah suara Anda menjadi teks kata demi kata"
                       >
-                        <Mic className={`w-3 h-3 ${!isMuted && isMicActive ? 'text-emerald-400' : 'text-white'}`} />
+                        <Mic className={`w-3 h-3 ${sttNeedsTap ? 'text-slate-950' : !isMuted && isMicActive ? 'text-emerald-400' : 'text-white'}`} />
                         <span>
-                          {!isMuted && isMicActive
-                            ? (isCandidateSpeaking ? '● Suara Sedang Dirubah ke Teks' : 'Microphone Aktif')
+                          {sttNeedsTap
+                            ? 'Ketuk Mulai Bicara'
+                            : isInterviewerSpeaking
+                            ? 'Langsung Jawab Sekarang'
+                            : !isMuted && isMicActive
+                            ? isCandidateSpeaking
+                              ? '● Menangkap Kata demi Kata...'
+                              : isSttListening
+                              ? '● Mic Peka Aktif (Bicara)'
+                              : 'Menghubungkan Mic...'
                             : 'Aktifkan Microphone'}
                         </span>
                       </button>
 
                       <div className="flex items-center gap-1 px-1.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[9.5px] font-mono text-emerald-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span className={`w-1.5 h-1.5 rounded-full ${isSttListening ? 'bg-emerald-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
                         <span>Live STT</span>
                       </div>
                     </div>
                   </div>
 
+                  {/* Bar Indikator Kata yang Sedang Diucapkan Secara Real-Time */}
+                  {(liveInterimWords || isCandidateSpeaking) && !isInterviewerSpeaking && (
+                    <div className="px-2.5 py-1 rounded-lg bg-emerald-950/50 border border-emerald-500/40 flex items-center gap-1.5 text-[11px]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
+                      <span className="font-mono text-emerald-400 font-bold shrink-0 text-[10px]">LIVE:</span>
+                      <span className="text-emerald-200 font-semibold truncate">
+                        {liveInterimWords || 'Mendengarkan ucapan Anda...'}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Teks Nyata yang Dijawab oleh Yang Di-interview */}
-                  <div className="p-2 rounded-lg bg-slate-900/95 border border-slate-800 text-slate-100 text-xs font-medium leading-snug font-sans shadow-inner min-h-[60px] flex flex-col justify-center">
+                  <div className="p-2 rounded-lg bg-slate-900/95 border border-slate-800 text-slate-100 text-xs font-medium leading-snug font-sans shadow-inner min-h-[72px] flex flex-col justify-center">
                     <textarea
+                      ref={answerTextareaRef}
                       value={candidateSpeechText}
+                      onFocus={() => {
+                        if (!isMutedRef.current && !isInterviewerSpeakingRef.current && !isRecognitionRunningRef.current) {
+                          startFreshRecognition(true);
+                        }
+                      }}
                       onChange={(e) => {
                         const val = e.target.value;
+                        wordStreamerRef.current?.reset(val);
                         setCandidateSpeechText(val);
                         candidateSpeechTextRef.current = val;
                         accumulatedFinalTextRef.current = val;
-                        onSaveAnswer?.(currentQuestionIndex, val);
+                        onSaveAnswerRef.current?.(currentQuestionIndexRef.current, val);
                         if (val.trim()) {
                           markCandidateAnswered();
                         }
                       }}
-                      placeholder="Microphone aktif! Bicaralah sekarang ke mikrofon, suara Anda akan langsung otomatis dirubah menjadi teks di kolom ini..."
-                      rows={2}
+                      placeholder="Microphone sangat peka aktif! Bicaralah sekarang, setiap kata yang Anda ucapkan langsung muncul secara live di sini..."
+                      rows={3}
                       className="w-full bg-transparent border-0 outline-none text-emerald-200 placeholder:text-slate-500 font-medium resize-none text-xs sm:text-sm leading-relaxed"
                     />
                     {candidateSpeechText.trim() ? (
                       <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[10px] text-emerald-400 font-mono mt-1">
                         <span className="flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                          <span>Suara berhasil dirubah menjadi teks ({candidateSpeechText.trim().split(/\s+/).length} kata)</span>
+                          <span>Live STT ({candidateSpeechText.trim().split(/\s+/).length} kata)</span>
                         </span>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               const sampleAns = currentQuestion.sampleCandidateAnswer;
+                              wordStreamerRef.current?.reset(sampleAns);
                               setCandidateSpeechText(sampleAns);
                               candidateSpeechTextRef.current = sampleAns;
                               accumulatedFinalTextRef.current = sampleAns;
                               markCandidateAnswered();
-                              onSaveAnswer?.(currentQuestionIndex, sampleAns);
+                              onSaveAnswerRef.current?.(currentQuestionIndexRef.current, sampleAns);
                             }}
                             className="text-cyan-400 hover:text-cyan-300 transition-colors underline decoration-dotted flex items-center gap-1"
                             title="Ganti dengan contoh jawaban STAR ideal"
@@ -1371,12 +1615,14 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              wordStreamerRef.current?.reset('');
                               setCandidateSpeechText('');
+                              setLiveInterimWords('');
                               candidateSpeechTextRef.current = '';
                               accumulatedFinalTextRef.current = '';
                               voiceFramesRef.current = 0;
-                              onSaveAnswer?.(currentQuestionIndex, '');
-                              startFreshRecognition();
+                              onSaveAnswerRef.current?.(currentQuestionIndexRef.current, '');
+                              startFreshRecognition(true);
                             }}
                             className="text-slate-400 hover:text-rose-400 transition-colors underline decoration-dotted"
                             title="Kosongkan kolom dan rekam ulang dari suara"
@@ -1392,8 +1638,10 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                           <span className="text-slate-300 font-sans">
                             {isCandidateSpeaking
-                              ? '● Suara terdeteksi... sedang otomatis dirubah menjadi teks'
-                              : 'Bicaralah ke mic atau ketik jawaban Anda'}
+                              ? '● Suara tertangkap... menampilkan kata demi kata secara live'
+                              : isInterviewerSpeaking
+                              ? 'Menunggu video selesai (atau klik Langsung Jawab)'
+                              : 'Bicaralah ke mic — teks langsung muncul kata demi kata'}
                           </span>
                         </span>
                         <div className="flex items-center gap-2">
@@ -1401,11 +1649,12 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                             type="button"
                             onClick={() => {
                               const sampleAns = currentQuestion.sampleCandidateAnswer;
+                              wordStreamerRef.current?.reset(sampleAns);
                               setCandidateSpeechText(sampleAns);
                               candidateSpeechTextRef.current = sampleAns;
                               accumulatedFinalTextRef.current = sampleAns;
                               markCandidateAnswered();
-                              onSaveAnswer?.(currentQuestionIndex, sampleAns);
+                              onSaveAnswerRef.current?.(currentQuestionIndexRef.current, sampleAns);
                             }}
                             className="text-cyan-400 hover:text-cyan-300 transition-colors underline decoration-dotted flex items-center gap-1"
                             title="Klik untuk mengisi contoh jawaban STAR ideal"
@@ -1413,7 +1662,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                             <Sparkles className="w-3 h-3" />
                             <span>Gunakan Contoh STAR</span>
                           </button>
-                          <span className="text-emerald-400/90 font-medium">● Real-time STT</span>
+                          <span className="text-emerald-400/90 font-medium">● Live Kata demi Kata</span>
                         </div>
                       </div>
                     )}
@@ -1518,6 +1767,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
           {/* Tombol Langsung Diagnostik Kapan Saja */}
           <button
             onClick={() => {
+              wordStreamerRef.current?.flushImmediate();
               const currentAnswer = candidateSpeechTextRef.current.trim();
               const updatedAnswers = {
                 ...candidateAnswersHistory,

@@ -91,12 +91,12 @@ export const PhotorealisticFemaleAvatar: React.FC<PhotorealisticFemaleAvatarProp
     }
   }, [effectiveSrc, replayTrigger]);
 
-  // Handle external isSpeaking trigger
+  // Handle external isSpeaking trigger (termasuk menghentikan video saat kandidat langsung berbicara di HandPhone)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (isSpeaking && video.paused) {
+    if (isSpeaking && video.paused && !video.ended) {
       video.muted = isMuted;
       video.play()
         .then(() => {
@@ -106,6 +106,9 @@ export const PhotorealisticFemaleAvatar: React.FC<PhotorealisticFemaleAvatarProp
         .catch((err) => {
           console.warn('Play triggered notice:', err);
         });
+    } else if (!isSpeaking && !video.paused) {
+      video.pause();
+      setIsVideoPlaying(false);
     }
   }, [isSpeaking, isMuted]);
 

@@ -16,6 +16,13 @@ import {
   Play
 } from 'lucide-react';
 import { playTestChime, playSpeakerVoiceTest } from '../utils/soundEffects';
+import {
+  isHandPhoneBrowser,
+  getSpeechRecognitionCtor,
+  extractLiveSessionTranscript,
+  mergeSmartSpeechSegments,
+  WordByWordLiveStreamer,
+} from '../utils/speechToText';
 
 interface S02AVCheckProps {
   onBack: () => void;
@@ -42,7 +49,9 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
   const [speakerTestSuccess, setSpeakerTestSuccess] = useState(false);
   const [isChromeHelpOpen, setIsChromeHelpOpen] = useState(true);
   const [isSafariHelpOpen, setIsSafariHelpOpen] = useState(false);
-  const [transcriptPreview, setTranscriptPreview] = useState('“Mendengarkan suaramu... Silakan berbicara ke mikrofon...”');
+  const [transcriptPreview, setTranscriptPreview] = useState('Mendengarkan suaramu... Silakan berbicara ke mikrofon...');
+  const [liveSpokenText, setLiveSpokenText] = useState('');
+  const [isStreamingLiveWords, setIsStreamingLiveWords] = useState(false);
   
   const [isMicConnected, setIsMicConnected] = useState(false);
   const [isVoiceDetected, setIsVoiceDetected] = useState(false);
@@ -53,22 +62,169 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const recognitionRef = useRef<any>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const isPlayingSpeakerRef = useRef<boolean>(false);
+  const isRecognitionRunningRef = useRef<boolean>(false);
+  const isRecognitionStartingRef = useRef<boolean>(false);
+  const committedSttTextRef = useRef<string>('');
+  const latestSttFullTextRef = useRef<string>('');
+  const wordStreamerRef = useRef<WordByWordLiveStreamer | null>(null);
+  const levelDecayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Deteksi apakah aplikasi sedang dibuka di HandPhone / Smartphone (termasuk saat viewport 1280 aktif)
-  const isHandPhoneDevice = () => {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-    const ua = navigator.userAgent || navigator.vendor || (window as any).opera || '';
-    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
-    const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    const isSmallScreen = typeof window.screen !== 'undefined' && Math.min(window.screen.width || 9999, window.screen.height || 9999) <= 900;
-    const hasTouch = 'ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
-    return Boolean(isMobileUA || (hasTouch && (isCoarsePointer || isSmallScreen)));
+  const isHandPhoneDevice = () => isHandPhoneBrowser();
+
+  const stopRawAudioStream = () => {
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    analyserRef.current = null;
   };
 
-  // Inisialisasi dan hubungkan Mikrofon (Otomatis aktif saat halaman terbuka, tanpa mengeluarkan suara di HandPhone)
+  const pulseVoiceMeter = (boost = 82) => {
+    setIsVoiceDetected(true);
+    const level = Math.min(100, Math.max(58, boost + Math.floor(Math.random() * 16)));
+    setMicLevel(level);
+    setRealDecibel(Math.round(-44 + (level / 100) * 40));
+    if (levelDecayTimerRef.current) clearTimeout(levelDecayTimerRef.current);
+    levelDecayTimerRef.current = setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setMicLevel(36 + Math.floor(Math.random() * 6));
+      setRealDecibel(-28);
+    }, 650);
+  };
+
+  // Jalankan SpeechRecognition super peka (aktif baik di HandPhone maupun Desktop)
+  const startLiveSpeechRecognition = () => {
+    if (!isMountedRef.current || isPlayingSpeakerRef.current) return;
+    if (isRecognitionRunningRef.current || isRecognitionStartingRef.current) return;
+
+    const SpeechRecognitionClass = getSpeechRecognitionCtor();
+    if (!SpeechRecognitionClass) return;
+
+    const onHandPhone = isHandPhoneDevice();
+    // Pada HandPhone, lepaskan getUserMedia mentah agar SpeechRecognition mendapat akses eksklusif penuh & sensitivitas AGC maksimal
+    if (onHandPhone && streamRef.current) {
+      stopRawAudioStream();
+    }
+
+    isRecognitionStartingRef.current = true;
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.abort();
+      } catch (_) {}
+      recognitionRef.current = null;
+    }
+
+    try {
+      const recognition = new SpeechRecognitionClass();
+      recognitionRef.current = recognition;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 5;
+      recognition.lang = 'id-ID';
+
+      let hadSpeechThisCycle = false;
+      const safetyStartTimer = setTimeout(() => {
+        isRecognitionStartingRef.current = false;
+      }, 1500);
+
+      recognition.onstart = () => {
+        clearTimeout(safetyStartTimer);
+        isRecognitionStartingRef.current = false;
+        isRecognitionRunningRef.current = true;
+        setIsMicConnected(true);
+        setPermissionPromptError(null);
+      };
+
+      recognition.onaudiostart = () => {
+        setIsMicConnected(true);
+      };
+
+      recognition.onsoundstart = () => {
+        pulseVoiceMeter(70);
+      };
+
+      recognition.onspeechstart = () => {
+        hadSpeechThisCycle = true;
+        pulseVoiceMeter(80);
+      };
+
+      recognition.onresult = (event: any) => {
+        hadSpeechThisCycle = true;
+        const { sessionFullText, liveInterimText } = extractLiveSessionTranscript(event.results);
+        const combined = mergeSmartSpeechSegments(committedSttTextRef.current, sessionFullText);
+        if (combined) {
+          latestSttFullTextRef.current = combined;
+          pulseVoiceMeter(liveInterimText ? 84 : 78);
+          if (wordStreamerRef.current) {
+            wordStreamerRef.current.pushTarget(combined);
+          } else {
+            setLiveSpokenText(combined);
+            setTranscriptPreview(`“${combined}”`);
+          }
+        }
+      };
+
+      recognition.onend = () => {
+        clearTimeout(safetyStartTimer);
+        isRecognitionRunningRef.current = false;
+        isRecognitionStartingRef.current = false;
+        if (latestSttFullTextRef.current.trim()) {
+          committedSttTextRef.current = latestSttFullTextRef.current.trim();
+        }
+        if (isMountedRef.current && !isPlayingSpeakerRef.current) {
+          setTimeout(() => {
+            startLiveSpeechRecognition();
+          }, hadSpeechThisCycle ? 40 : 180);
+        }
+      };
+
+      recognition.onerror = (err: any) => {
+        clearTimeout(safetyStartTimer);
+        isRecognitionRunningRef.current = false;
+        isRecognitionStartingRef.current = false;
+        if (err?.error === 'audio-capture') {
+          stopRawAudioStream();
+        }
+        if (err?.error === 'not-allowed') {
+          setPermissionPromptError('Izin mikrofon diperlukan. Ketuk layar atau izinkan mikrofon di browser.');
+          return;
+        }
+        if (err?.error !== 'aborted' && isMountedRef.current && !isPlayingSpeakerRef.current) {
+          setTimeout(() => {
+            startLiveSpeechRecognition();
+          }, 220);
+        }
+      };
+
+      recognition.start();
+    } catch (sttErr) {
+      isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
+      console.log('Speech recognition in AV check:', sttErr);
+    }
+  };
+
+  // Inisialisasi dan hubungkan Mikrofon + Live STT Kata demi Kata (Aktif di HandPhone & Desktop)
   const connectMicrophone = async (targetDeviceId?: string) => {
     try {
       const onHandPhone = isHandPhoneDevice();
+      const hasSpeechRecognition = Boolean(getSpeechRecognitionCtor());
 
       // Pastikan tidak ada suara SpeechSynthesis yang menyala saat di S02 AV Check
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -77,13 +233,18 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
         } catch (_) {}
       }
 
-      // Hentikan stream sebelumnya jika ada
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
+      // Pada HandPhone yang mendukung SpeechRecognition, langsung utamakan SpeechRecognition eksklusif
+      // agar mikrofon HandPhone sangat peka tanpa terkunci oleh stream getUserMedia ganda
+      if (onHandPhone && hasSpeechRecognition) {
+        stopRawAudioStream();
+        setIsMicConnected(true);
+        setPermissionPromptError(null);
+        startLiveSpeechRecognition();
+        return;
       }
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
+
+      // Hentikan stream sebelumnya jika ada (Desktop atau fallback browser tanpa SpeechRecognition)
+      stopRawAudioStream();
 
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const constraints: MediaStreamConstraints = {
@@ -120,7 +281,7 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
           console.log('Device enumeration:', devErr);
         }
 
-        // Hubungkan ke Web Audio API Analyser untuk pengukuran real-time (Murni visual, TIDAK dihubungkan ke destination/speaker)
+        // Hubungkan ke Web Audio API Analyser untuk pengukuran real-time
         const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioContextClass) {
           const audioCtx = new AudioContextClass();
@@ -128,7 +289,7 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
           const source = audioCtx.createMediaStreamSource(stream);
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 128;
-          analyser.smoothingTimeConstant = 0.4;
+          analyser.smoothingTimeConstant = 0.3;
           source.connect(analyser);
           analyserRef.current = analyser;
 
@@ -142,19 +303,13 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
               }
               const avg = sum / pcmData.length;
 
-              if (avg > 4) {
-                // Suara nyata terdeteksi
+              if (avg > 3) {
                 setIsVoiceDetected(true);
-                const mappedLevel = Math.min(100, Math.max(30, Math.round(30 + (avg / 120) * 70)));
+                const mappedLevel = Math.min(100, Math.max(32, Math.round(32 + (avg / 100) * 68)));
                 setMicLevel(mappedLevel);
-                // Hitung estimasi desibel riil (-48 dB s.d. -3 dB)
                 const dB = Math.round(-48 + (mappedLevel / 100) * 45);
                 setRealDecibel(dB);
-                if (onHandPhone) {
-                  setTranscriptPreview('“Gelombang suara Anda terdeteksi dengan jelas oleh mikrofon...”');
-                }
               } else {
-                // Background ambient noise level
                 const ambientLevel = 35 + Math.floor(Math.random() * 8);
                 setMicLevel(ambientLevel);
                 setRealDecibel(-28);
@@ -165,80 +320,39 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
           animFrameRef.current = requestAnimationFrame(processAudio);
         }
 
-        // Hubungkan Speech Recognition HANYA pada Desktop/Laptop.
-        // Pada HandPhone (Android/iOS), SpeechRecognition TIDAK dijalankan di S02 AV Check
-        // agar tidak memicu bunyi sistem ("beep/ding" Google Speech Services) di HandPhone.
-        if (!onHandPhone) {
-          try {
-            const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-            if (SpeechRecognitionClass) {
-              const recognition = new SpeechRecognitionClass();
-              recognitionRef.current = recognition;
-              recognition.continuous = true;
-              recognition.interimResults = true;
-              recognition.lang = 'id-ID';
-
-              recognition.onresult = (event: any) => {
-                let text = '';
-                for (let i = event.resultIndex; i < event.results.length; ++i) {
-                  text += event.results[i][0].transcript;
-                }
-                if (text.trim()) {
-                  setTranscriptPreview(`“${text.trim()}”`);
-                  setIsVoiceDetected(true);
-                  setMicLevel(75 + Math.floor(Math.random() * 20));
-                  setRealDecibel(-10 + Math.floor(Math.random() * 6));
-                }
-              };
-
-              recognition.onend = () => {
-                // Otomatis segarkan dan lanjutkan mendengarkan suara pada Desktop
-                setTimeout(() => {
-                  try {
-                    recognitionRef.current?.start();
-                  } catch (_) {}
-                }, 150);
-              };
-
-              recognition.onerror = (err: any) => {
-                if (err?.error !== 'aborted' && err?.error !== 'not-allowed') {
-                  setTimeout(() => {
-                    try {
-                      recognitionRef.current?.start();
-                    } catch (_) {}
-                  }, 300);
-                }
-              };
-
-              try {
-                recognition.start();
-              } catch (_) {}
-            }
-          } catch (sttErr) {
-            console.log('Speech recognition in AV check:', sttErr);
-          }
-        }
+        startLiveSpeechRecognition();
       }
     } catch (err: any) {
       console.warn('Microphone permission request:', err);
       setPermissionPromptError(err?.message || 'Izin mikrofon diperlukan.');
-      // Fallback mode jika browser membatasi permissions di iframe
       setIsMicConnected(true);
+      startLiveSpeechRecognition();
     }
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
+    wordStreamerRef.current = new WordByWordLiveStreamer((shownText, streaming) => {
+      setLiveSpokenText(shownText);
+      setIsStreamingLiveWords(streaming);
+      if (shownText) {
+        setTranscriptPreview(`“${shownText}”`);
+      }
+    }, 28);
+
     connectMicrophone();
 
     return () => {
+      isMountedRef.current = false;
+      if (levelDecayTimerRef.current) clearTimeout(levelDecayTimerRef.current);
+      wordStreamerRef.current?.destroy();
+      wordStreamerRef.current = null;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
         } catch (_) {}
       }
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') audioCtxRef.current.close().catch(() => {});
+      stopRawAudioStream();
       if (recognitionRef.current) {
         recognitionRef.current.onend = null;
         recognitionRef.current.onerror = null;
@@ -246,39 +360,33 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
         try { recognitionRef.current.abort(); } catch (_) {}
         recognitionRef.current = null;
       }
+      isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
     };
   }, [isNoiseSuppressionActive]);
 
-  // Otomatis segarkan mikrofon saat jendela browser kembali aktif atau saat perangkat audio berganti
+  // Otomatis segarkan mikrofon & STT saat jendela browser aktif atau disentuh di HandPhone
   useEffect(() => {
-    const onHandPhone = isHandPhoneDevice();
-
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
           audioCtxRef.current.resume().catch(() => {});
         }
-        if (!onHandPhone) {
-          try {
-            recognitionRef.current?.start();
-          } catch (_) {}
-        }
+        startLiveSpeechRecognition();
       }
     };
 
     const handleDeviceChange = () => {
-      // Otomatis segarkan mikrofon saat perangkat audio baru dicolokkan/terdeteksi
       connectMicrophone(selectedDeviceId);
     };
 
+    // Penting di HandPhone: sentuhan pertama langsung menyalakan SpeechRecognition secara sinkron
     const handleFirstGesture = () => {
       if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {});
       }
-      if (!onHandPhone) {
-        try {
-          recognitionRef.current?.start();
-        } catch (_) {}
+      if (!isRecognitionRunningRef.current && !isRecognitionStartingRef.current && !isPlayingSpeakerRef.current) {
+        startLiveSpeechRecognition();
       }
     };
 
@@ -286,12 +394,14 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
     navigator.mediaDevices?.addEventListener('devicechange', handleDeviceChange);
     window.addEventListener('click', handleFirstGesture, { passive: true });
     window.addEventListener('touchstart', handleFirstGesture, { passive: true });
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       navigator.mediaDevices?.removeEventListener('devicechange', handleDeviceChange);
       window.removeEventListener('click', handleFirstGesture);
       window.removeEventListener('touchstart', handleFirstGesture);
+      window.removeEventListener('pointerdown', handleFirstGesture);
     };
   }, [selectedDeviceId]);
 
@@ -302,16 +412,28 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
     connectMicrophone(deviceId);
   };
 
-  // Tes output audio speaker (Pada HandPhone membunyikan nada chime saat tombol Tes Speaker ditekan)
+  // Tes output audio speaker (Pada HandPhone jeda sejenak STT agar suara chime keluar jernih di Loudspeaker lalu sambung lagi)
   const handleTestSpeaker = () => {
     setIsPlayingSpeakerTone(true);
+    isPlayingSpeakerRef.current = true;
     setSpeakerTestSuccess(false);
+
+    if (recognitionRef.current && isHandPhoneDevice()) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort();
+      } catch (_) {}
+      isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
+    }
 
     if (isHandPhoneDevice()) {
       playTestChime();
       setTimeout(() => {
         setIsPlayingSpeakerTone(false);
+        isPlayingSpeakerRef.current = false;
         setSpeakerTestSuccess(true);
+        startLiveSpeechRecognition();
       }, 900);
       return;
     }
@@ -319,14 +441,33 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
     // Memutar nada dan ucapan bahasa Indonesia secara jernih (Pada Desktop/Laptop)
     playSpeakerVoiceTest(() => {
       setIsPlayingSpeakerTone(false);
+      isPlayingSpeakerRef.current = false;
       setSpeakerTestSuccess(true);
     });
 
     // Fallback timer jika speech synthesis tidak memicu callback
     setTimeout(() => {
       setIsPlayingSpeakerTone(false);
+      isPlayingSpeakerRef.current = false;
       setSpeakerTestSuccess(true);
     }, 2800);
+  };
+
+  // Lepaskan mikrofon S02 secara bersih sebelum masuk ke S03 agar mikrofon HandPhone tidak terkunci
+  const handleProceedToSimulation = () => {
+    isMountedRef.current = false;
+    stopRawAudioStream();
+    if (recognitionRef.current) {
+      recognitionRef.current.onend = null;
+      recognitionRef.current.onerror = null;
+      try {
+        recognitionRef.current.abort();
+      } catch (_) {}
+      recognitionRef.current = null;
+    }
+    isRecognitionRunningRef.current = false;
+    isRecognitionStartingRef.current = false;
+    onEnterSimulation();
   };
 
   return (
@@ -441,30 +582,56 @@ export const S02AVCheck: React.FC<S02AVCheckProps> = ({
             </div>
           </div>
 
-          {/* Live Transcript Test Box (Speech-to-Text) */}
-          <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3 mb-6">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-400 shrink-0">
+          {/* Live Transcript Test Box (Speech-to-Text Kata demi Kata) */}
+          <div className="p-3.5 rounded-xl bg-slate-950/90 border border-emerald-500/30 flex items-start justify-between gap-3 mb-6 shadow-inner">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-400 shrink-0 mt-0.5">
                 <Mic className="w-4 h-4" />
               </div>
-              <div className="truncate">
-                <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wide block">
-                  Transkrip Suara Masuk (Live STT):
+              <div className="min-w-0 flex-1">
+                <span className="text-[11px] font-mono text-emerald-400 uppercase tracking-wide flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  <span>Transkrip Suara Masuk (Live Kata demi Kata):</span>
                 </span>
-                <p className="text-xs font-semibold text-slate-100 truncate">
-                  {transcriptPreview}
+                <p className="text-xs sm:text-sm font-semibold text-slate-100 break-words leading-relaxed mt-0.5">
+                  {liveSpokenText ? (
+                    <>
+                      <span className="text-emerald-200">“{liveSpokenText}</span>
+                      <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-emerald-400 animate-pulse rounded-sm" />
+                      <span className="text-emerald-200">”</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-300">{permissionPromptError || transcriptPreview}</span>
+                  )}
                 </p>
               </div>
             </div>
-            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold font-mono shrink-0 border border-emerald-500/30">
-              {isVoiceDetected ? 'LIVE INPUT' : 'LISTENING'}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {liveSpokenText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    committedSttTextRef.current = '';
+                    latestSttFullTextRef.current = '';
+                    wordStreamerRef.current?.reset('');
+                    setLiveSpokenText('');
+                    setTranscriptPreview('Mendengarkan suaramu... Silakan berbicara ke mikrofon...');
+                  }}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-mono transition-colors"
+                >
+                  Reset
+                </button>
+              )}
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold font-mono shrink-0 border border-emerald-500/30">
+                {isStreamingLiveWords || isVoiceDetected ? '● LIVE STT' : 'SIAP PEKA'}
+              </span>
+            </div>
           </div>
 
           {/* Action Buttons */}
           <div className="flex items-center">
             <button
-              onClick={onEnterSimulation}
+              onClick={handleProceedToSimulation}
               className="w-full flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-sm font-extrabold shadow-xl shadow-blue-600/25 transition-all hover:scale-[1.01] active:scale-[0.99]"
             >
               <span>Masuk Room Wawancara Sekarang 🚀</span>
