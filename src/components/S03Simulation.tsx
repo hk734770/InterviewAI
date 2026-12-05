@@ -1177,40 +1177,6 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                   />
                 </div>
 
-                {/* LIVE SUBTITLE / CLOSED CAPTION KATA DEMI KATA DI LAYAR VIDEO (Sangat jelas saat dibuka di HandPhone) */}
-                {!isInterviewerSpeaking && (candidateSpeechText.trim() || isCandidateSpeaking || sttNeedsTap) && (
-                  <div className="absolute bottom-14 left-3 right-44 sm:right-52 z-30 pointer-events-auto">
-                    {sttNeedsTap ? (
-                      <button
-                        type="button"
-                        onTouchStart={() => {
-                          if (!isRecognitionRunningRef.current || sttNeedsTapRef.current || isInterviewerSpeakingRef.current) {
-                            handleActivateMicAndSTT();
-                          }
-                        }}
-                        onClick={handleActivateMicAndSTT}
-                        className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-emerald-600/95 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-2xl border border-emerald-300/60 flex items-center gap-2 animate-pulse"
-                      >
-                        <Mic className="w-4 h-4 shrink-0" />
-                        <span>Ketuk Sekali untuk Mulai Bicara (Live Kata demi Kata)</span>
-                      </button>
-                    ) : (
-                      <div className="px-3 py-2 rounded-xl bg-slate-950/90 backdrop-blur-md border border-emerald-500/50 shadow-2xl">
-                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 font-bold mb-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                          <span>LIVE TRANSKRIP SUARA ANDA ({candidateName || 'Kandidat'}):</span>
-                        </div>
-                        <p className="text-xs sm:text-sm font-semibold text-white leading-snug break-words">
-                          {candidateSpeechText.trim()
-                            ? candidateSpeechText.trim().split(/\s+/).slice(-22).join(' ')
-                            : 'Mendengarkan kata pertama Anda...'}
-                          <span className="inline-block w-1.5 h-3.5 ml-1 align-middle bg-emerald-400 animate-pulse rounded-sm" />
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {/* Jessica Pratama Zoom Name Badge */}
                 <div className="absolute bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950/85 backdrop-blur-md border border-slate-800 text-xs text-white font-medium shadow-xl">
                   <div className="flex items-center gap-1">
@@ -1372,19 +1338,6 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
                           />
                         ))}
                       </div>
-                    </div>
-                  )}
-
-                  {/* Live Subtitle Kata demi Kata di Gallery View */}
-                  {!isInterviewerSpeaking && (candidateSpeechText.trim() || isCandidateSpeaking) && (
-                    <div className="absolute bottom-12 left-3 right-3 z-30 px-2.5 py-1.5 rounded-lg bg-slate-950/90 backdrop-blur-md border border-emerald-500/50 text-xs text-white font-semibold shadow-xl">
-                      <span className="text-emerald-400 font-mono text-[10px] mr-1.5">● LIVE:</span>
-                      <span>
-                        {candidateSpeechText.trim()
-                          ? candidateSpeechText.trim().split(/\s+/).slice(-18).join(' ')
-                          : 'Mendengarkan...'}
-                      </span>
-                      <span className="inline-block w-1.5 h-3 ml-1 align-middle bg-emerald-400 animate-pulse rounded-sm" />
                     </div>
                   )}
 
