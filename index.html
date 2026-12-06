@@ -50,50 +50,127 @@
 
         var syncVhTimer = null;
         var unlockZoomTimer = null;
-        var lastAppliedOrientation = null;
+        var rotationPassTimers = [];
+        var lastAppliedKey = '';
+        window.__currentInterviewStep = 'S01';
+
+        function clearRotationTimers() {
+          for (var i = 0; i < rotationPassTimers.length; i++) {
+            clearTimeout(rotationPassTimers[i]);
+          }
+          rotationPassTimers = [];
+        }
+
+        function isTextInputFocused() {
+          var el = document.activeElement;
+          if (!el || !el.tagName) return false;
+          var tag = el.tagName.toUpperCase();
+          return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(el.isContentEditable);
+        }
+
+        function replaceViewportMeta(contentStr) {
+          var oldVp = document.getElementById('viewport-meta');
+          if (!oldVp || !oldVp.parentNode) return;
+          // Ganti node <meta> baru di DOM agar browser HP (Xiaomi Mi Browser / Chrome / Safari)
+          // wajib menghitung ulang skala dari awal dan tidak tertahan di skala kecil Portrait!
+          var newVp = document.createElement('meta');
+          newVp.setAttribute('name', 'viewport');
+          newVp.setAttribute('id', 'viewport-meta');
+          newVp.setAttribute('content', contentStr);
+          oldVp.parentNode.replaceChild(newVp, oldVp);
+        }
 
         function updateAppVhVar() {
+          if (isTextInputFocused()) return;
           var h = window.innerHeight || document.documentElement.clientHeight || 0;
           if (h > 0) {
             document.documentElement.style.setProperty('--app-vh', h + 'px');
           }
         }
 
-        function applyViewportFromBaseCssSize(usableW, usableH) {
-          var vp = document.getElementById('viewport-meta');
-          if (!vp) return;
-
+        function getTrueUsableCssBox() {
           var dpr = window.devicePixelRatio || 1;
-          if ((isMobileUA || hasCoarseTouch) && dpr > 1.25 && Math.max(usableW, usableH) > 1100) {
-            usableW = Math.round(usableW / dpr);
-            usableH = Math.round(usableH / dpr);
+          var s = getNormalizedScreenCssSize();
+          var vv = window.visualViewport;
+          var w = 0;
+          var h = 0;
+
+          if (vv && vv.width > 0 && vv.height > 0 && vv.scale > 0) {
+            // visualViewport.width * visualViewport.scale selalu menghasilkan ukuran piksel CSS 1.0x asli
+            // dari jendela browser saat ini tanpa terpengaruh skala Portrait sebelumnya!
+            w = Math.round(vv.width * vv.scale);
+            h = Math.round(vv.height * vv.scale);
+          } else {
+            w = window.innerWidth || document.documentElement.clientWidth || 0;
+            h = window.innerHeight || document.documentElement.clientHeight || 0;
           }
 
-          var mobile = isHandPhone();
-          if (!mobile) {
-            vp.setAttribute('content', 'width=1280, initial-scale=1.0, user-scalable=yes');
-            setTimeout(updateAppVhVar, 40);
+          if ((isMobileUA || hasCoarseTouch) && dpr > 1.25 && Math.max(w, h) > 1100) {
+            w = Math.round(w / dpr);
+            h = Math.round(h / dpr);
+          }
+
+          if (!w || !h || w > 1150) {
+            var landByScreen = false;
+            if (window.screen && window.screen.orientation && window.screen.orientation.type) {
+              landByScreen = window.screen.orientation.type.indexOf('landscape') === 0;
+            } else if (typeof window.orientation === 'number') {
+              landByScreen = Math.abs(window.orientation) === 90;
+            } else if (window.matchMedia) {
+              landByScreen = window.matchMedia('(orientation: landscape)').matches;
+            }
+            w = landByScreen ? Math.max(s.sw, s.sh) : Math.min(s.sw, s.sh);
+            h = landByScreen ? Math.min(s.sw, s.sh) : Math.max(s.sw, s.sh);
+          }
+
+          return { w: w, h: h };
+        }
+
+        function applyResponsiveMobileViewport(forceSnap) {
+          if (!isHandPhone()) {
+            if (lastAppliedKey !== 'desktop') {
+              lastAppliedKey = 'desktop';
+              replaceViewportMeta('width=1280, initial-scale=1.0, user-scalable=yes');
+            }
+            updateAppVhVar();
             return;
           }
 
+          var box = getTrueUsableCssBox();
+          var usableW = box.w;
+          var usableH = box.h;
+          if (!usableW || !usableH) return;
+
           var isLandscape = usableW > usableH;
-          lastAppliedOrientation = isLandscape ? 'landscape' : 'portrait';
+          var activeStep = window.__currentInterviewStep || 'S01';
 
           var targetWidth = 1280;
-          if (isLandscape && usableH > 0) {
-            // Hitung targetWidth proporsional terhadap rasio area bersih browser HP (di atas URL bar)
-            // dengan tinggi virtual 640px agar seluruh Header + Video + Chat + Tombol Bawah langsung PAS 1 LAYAR penuh!
-            var targetLandscapeHeight = 640;
-            var aspect = Math.max(1.65, Math.min(3.3, usableW / usableH));
-            targetWidth = Math.max(1360, Math.min(2120, Math.round(targetLandscapeHeight * aspect)));
+          if (isLandscape) {
+            if (activeStep === 'S03') {
+              // Pada S03 Simulation (Ruang Zoom), paskan lebar & tinggi sekaligus agar muat utuh 1 layar penuh (seperti Gambar 2)
+              var safeH = Math.max(230, usableH);
+              var aspect = Math.max(1.65, Math.min(3.15, usableW / safeH));
+              targetWidth = Math.max(1360, Math.min(2040, Math.round(635 * aspect)));
+            } else {
+              // Pada halaman S01, S02, S04, S05, S06 saat Landscape: gunakan 1280px penuh
+              // agar skala membesar >2x lipat dibanding Portrait dan memenuhi lebar layar Landscape!
+              targetWidth = 1280;
+            }
           }
 
-          var scaleNum = usableW > 0 && usableW < targetWidth ? usableW / targetWidth : 1;
+          var scaleNum = usableW < targetWidth ? usableW / targetWidth : 1;
           var scaleStr = scaleNum.toFixed(4);
+          var nextKey = (isLandscape ? 'L' : 'P') + ':' + activeStep + ':' + targetWidth + ':' + scaleStr;
 
-          // Kunci sesaat minimum-scale = maximum-scale = scale agar Xiaomi Mi Browser / Chrome langsung snap pas 1 layar
-          vp.setAttribute(
-            'content',
+          if (!forceSnap && nextKey === lastAppliedKey) {
+            updateAppVhVar();
+            return;
+          }
+          lastAppliedKey = nextKey;
+
+          // TAHAP 1: Ganti node <meta> baru dengan user-scalable=no sesaat agar browser HP
+          // langsung melepaskan kunci skala kecil Portrait (0.30x) dan membesar pas memenuhi layar Landscape!
+          replaceViewportMeta(
             'width=' +
               targetWidth +
               ', initial-scale=' +
@@ -102,21 +179,22 @@
               scaleStr +
               ', maximum-scale=' +
               scaleStr +
-              ', user-scalable=yes'
+              ', user-scalable=no'
           );
 
           try {
-            window.scrollTo(0, 0);
+            if (activeStep === 'S03') {
+              window.scrollTo(0, 0);
+            }
           } catch (e) {}
 
           clearTimeout(syncVhTimer);
-          syncVhTimer = setTimeout(updateAppVhVar, 50);
+          syncVhTimer = setTimeout(updateAppVhVar, 45);
 
-          // Buka kembali maximum-scale setelah browser selesai snap agar user tetap bisa cubit-zoom jika mau
+          // TAHAP 2: Aktifkan kembali cubit-zoom (user-scalable=yes, maximum-scale=3.0) setelah snap selesai
           clearTimeout(unlockZoomTimer);
           unlockZoomTimer = setTimeout(function () {
-            vp.setAttribute(
-              'content',
+            replaceViewportMeta(
               'width=' +
                 targetWidth +
                 ', initial-scale=' +
@@ -126,96 +204,61 @@
                 ', maximum-scale=3.0, user-scalable=yes'
             );
             updateAppVhVar();
-          }, 180);
+          }, 160);
         }
 
-        function measureAndApplyViewport(forceRemeasure) {
-          var vp = document.getElementById('viewport-meta');
-          if (!vp) return;
-
-          if (!isHandPhone()) {
-            vp.setAttribute('content', 'width=1280, initial-scale=1.0, user-scalable=yes');
-            updateAppVhVar();
-            return;
+        window.__setInterviewStep = function (stepId) {
+          var prev = window.__currentInterviewStep;
+          window.__currentInterviewStep = stepId || 'S01';
+          if (prev !== window.__currentInterviewStep) {
+            applyResponsiveMobileViewport(true);
           }
+        };
 
-          if (forceRemeasure) {
-            // Reset sejenak ke device-width 1.0x untuk membaca ukuran bersih area browser HP sesudah rotasi layar
-            var docEl = document.documentElement;
-            var prevDocMinW = docEl ? docEl.style.minWidth : '';
-            var prevBodyMinW = document.body ? document.body.style.minWidth : '';
-            if (docEl) docEl.style.minWidth = '0px';
-            if (document.body) document.body.style.minWidth = '0px';
-
-            vp.setAttribute(
-              'content',
-              'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=yes'
-            );
-
-            setTimeout(function () {
-              var w = window.innerWidth || (docEl && docEl.clientWidth) || 0;
-              var h = window.innerHeight || (docEl && docEl.clientHeight) || 0;
-              if (docEl) docEl.style.minWidth = prevDocMinW;
-              if (document.body) document.body.style.minWidth = prevBodyMinW;
-
-              if (!w || !h) {
-                var s = getNormalizedScreenCssSize();
-                var land = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
-                w = land ? Math.max(s.sw, s.sh) : Math.min(s.sw, s.sh);
-                h = land ? Math.min(s.sw, s.sh) : Math.max(s.sw, s.sh);
-              }
-              applyViewportFromBaseCssSize(w, h);
-            }, 70);
-            return;
+        function scheduleRotationPasses() {
+          clearRotationTimers();
+          // Jalankan beberapa tahap selama animasi rotasi OS Android/iOS (60ms s/d 650ms)
+          // agar begitu dimensi jendela berganti dari Portrait ke Landscape langsung ter-snap pas!
+          var delays = [60, 180, 340, 560];
+          for (var i = 0; i < delays.length; i++) {
+            (function (d) {
+              rotationPassTimers.push(
+                setTimeout(function () {
+                  applyResponsiveMobileViewport(false);
+                }, d)
+              );
+            })(delays[i]);
           }
-
-          // Saat pemuatan awal (meta awal masih width=device-width, initial-scale=1.0), innerWidth/innerHeight sudah akurat 1.0x
-          var initW = window.innerWidth || document.documentElement.clientWidth || 0;
-          var initH = window.innerHeight || document.documentElement.clientHeight || 0;
-          if (!initW || !initH) {
-            var sc = getNormalizedScreenCssSize();
-            var initLand = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
-            initW = initLand ? Math.max(sc.sw, sc.sh) : Math.min(sc.sw, sc.sh);
-            initH = initLand ? Math.min(sc.sw, sc.sh) : Math.max(sc.sw, sc.sh);
-          }
-          applyViewportFromBaseCssSize(initW, initH);
         }
 
-        measureAndApplyViewport(false);
+        applyResponsiveMobileViewport(true);
+
+        window.addEventListener('orientationchange', scheduleRotationPasses);
+        if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
+          window.screen.orientation.addEventListener('change', scheduleRotationPasses);
+        }
 
         var vpResizeTimer = null;
-        window.addEventListener('orientationchange', function () {
-          setTimeout(function () {
-            measureAndApplyViewport(true);
-          }, 90);
-          setTimeout(updateAppVhVar, 340);
-        });
-
         window.addEventListener('resize', function () {
+          if (isTextInputFocused()) return;
           clearTimeout(vpResizeTimer);
           vpResizeTimer = setTimeout(function () {
-            var nowLand = window.matchMedia
-              ? window.matchMedia('(orientation: landscape)').matches
-              : window.innerWidth > window.innerHeight;
-            var nowMode = nowLand ? 'landscape' : 'portrait';
-            if (isHandPhone() && lastAppliedOrientation && nowMode !== lastAppliedOrientation) {
-              measureAndApplyViewport(true);
-            } else {
-              updateAppVhVar();
-            }
-          }, 120);
+            applyResponsiveMobileViewport(false);
+          }, 90);
         });
 
         if (window.visualViewport) {
-          window.visualViewport.addEventListener('resize', updateAppVhVar);
+          window.visualViewport.addEventListener('resize', function () {
+            if (isTextInputFocused()) return;
+            updateAppVhVar();
+          });
         }
 
         window.addEventListener('beforeprint', function () {
-          var vp = document.getElementById('viewport-meta');
-          if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0');
+          replaceViewportMeta('width=device-width, initial-scale=1.0');
         });
         window.addEventListener('afterprint', function () {
-          measureAndApplyViewport(true);
+          applyResponsiveMobileViewport(true);
         });
       })();
     </script>

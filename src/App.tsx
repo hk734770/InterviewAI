@@ -24,10 +24,11 @@ export default function App() {
   const [activeOverlay, setActiveOverlay] = useState<'paywall' | 'qris' | 'paid' | 'micAlert' | 'exit' | null>(null);
   const [toastNotification, setToastNotification] = useState<string | null>(null);
 
-  // Reset flag auto reload ketika berpindah ke step selain S01 & pastikan scroll + tinggi satu layar ter-update bersih
+  // Reset flag auto reload ketika berpindah ke step selain S01 & sinkronkan skala viewport per-step (Portrait <-> Landscape)
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
+        (window as any).__setInterviewStep?.(currentStep);
         window.scrollTo(0, 0);
         if (window.innerHeight > 0) {
           document.documentElement.style.setProperty('--app-vh', `${window.innerHeight}px`);
