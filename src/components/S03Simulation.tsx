@@ -1032,7 +1032,7 @@ export const S03Simulation: React.FC<S03SimulationProps> = ({
   };
 
   return (
-    <div className="w-full max-w-[1550px] mx-auto px-2 sm:px-3 py-1.5 space-y-1.5 animate-fadeIn flex flex-col h-[calc(100dvh-54px)] min-h-[400px] max-h-[840px] overflow-hidden">
+    <div className="w-full max-w-[1780px] mx-auto px-2 sm:px-3 py-1.5 space-y-1.5 animate-fadeIn flex flex-col flex-1 h-full min-h-0 overflow-hidden">
       {/* Zoom Meeting Top Status Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs shadow-lg shrink-0">
         {/* Left: Recording & Zoom Meeting ID */}

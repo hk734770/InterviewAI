@@ -45,8 +45,8 @@ export const Header: React.FC<HeaderProps> = ({ currentStep, onSelectStep }) => 
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-[#090d16]/95 backdrop-blur-md border-b border-slate-800/80 px-2.5 lg:px-4 py-2 print:static print:px-2 print:py-2">
-        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-1.5 print:flex-wrap print:gap-1.5">
+      <header className="sticky top-0 z-40 w-full shrink-0 bg-[#090d16]/95 backdrop-blur-md border-b border-slate-800/80 px-2.5 lg:px-4 py-1.5 print:static print:px-2 print:py-2">
+        <div className="max-w-[1780px] mx-auto flex items-center justify-between gap-1.5 print:flex-wrap print:gap-1.5">
           {/* Brand Zone */}
           <div 
             onClick={() => onSelectStep('S01')}

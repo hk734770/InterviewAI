@@ -24,8 +24,16 @@ export default function App() {
   const [activeOverlay, setActiveOverlay] = useState<'paywall' | 'qris' | 'paid' | 'micAlert' | 'exit' | null>(null);
   const [toastNotification, setToastNotification] = useState<string | null>(null);
 
-  // Reset flag auto reload ketika berpindah ke step selain S01 agar saat S01 dibuka kembali otomatis reload
+  // Reset flag auto reload ketika berpindah ke step selain S01 & pastikan scroll + tinggi satu layar ter-update bersih
   React.useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.scrollTo(0, 0);
+        if (window.innerHeight > 0) {
+          document.documentElement.style.setProperty('--app-vh', `${window.innerHeight}px`);
+        }
+      } catch (_) {}
+    }
     if (currentStep !== 'S01') {
       try {
         sessionStorage.removeItem('s01_setup_auto_reloaded');
@@ -55,7 +63,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#080c14] text-slate-100 flex flex-col font-sans selection:bg-cyan-500 selection:text-white">
+    <div
+      className={`bg-[#080c14] text-slate-100 flex flex-col font-sans selection:bg-cyan-500 selection:text-white ${
+        currentStep === 'S03'
+          ? 'h-[var(--app-vh,100dvh)] max-h-[var(--app-vh,100dvh)] overflow-hidden'
+          : 'min-h-[var(--app-vh,100dvh)]'
+      }`}
+    >
       {/* Global Top Bar */}
       <Header
         currentStep={currentStep}
@@ -78,7 +92,11 @@ export default function App() {
       )}
 
       {/* Screen Views */}
-      <main className="flex-1 w-full">
+      <main
+        className={`flex-1 w-full ${
+          currentStep === 'S03' ? 'min-h-0 flex flex-col overflow-hidden' : ''
+        }`}
+      >
         {currentStep === 'S01' && (
           <S01Setup
             candidateName={candidateName}
