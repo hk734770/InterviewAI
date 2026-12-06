@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   Laptop,
   ExternalLink,
+  FileText,
   Flame,
   MousePointer
 } from 'lucide-react';
@@ -24,8 +25,11 @@ import confetti from 'canvas-confetti';
 import { 
   ScorecardData, 
   exportScorecardToJPG, 
+  exportScorecardToPDF,
   getScorecardJPGData,
-  createScorecardJPGFileSync
+  createScorecardJPGFileSync,
+  createScorecardPDFFileSync,
+  getFunnyCatPrediction
 } from '../../utils/canvasExport';
 
 interface ShareModalProps {
@@ -58,6 +62,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [jpgPreviewUrl, setJpgPreviewUrl] = useState<string | null>(null);
   const [isGeneratingJpg, setIsGeneratingJpg] = useState(false);
   const [cachedJpgFile, setCachedJpgFile] = useState<File | null>(null);
+  const [cachedPdfFile, setCachedPdfFile] = useState<File | null>(null);
   const [cachedJpgBlob, setCachedJpgBlob] = useState<Blob | null>(null);
   const [cachedPngBlob, setCachedPngBlob] = useState<Blob | null>(null);
   const [isDesktopGuideActive, setIsDesktopGuideActive] = useState(false);
@@ -119,6 +124,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       .then((res) => {
         if (isMounted) {
           setJpgPreviewUrl(res.dataUrl);
+          if (res.pdfFile) {
+            setCachedPdfFile(res.pdfFile);
+          }
           if (res.waCompositeFile) {
             setCachedJpgFile(res.waCompositeFile);
           } else if (res.blob) {
@@ -199,26 +207,27 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     return 'https://interview-ai-wheat-one.vercel.app';
   };
 
-  // Pesan WhatsApp & Instagram dengan format lengkap SCORECARD EVALUASI INTERVIEW STAR + link aktif
+  // Pesan WhatsApp & Instagram dengan format lengkap SCORECARD EVALUASI INTERVIEW STAR + link aktif eye-catching
   const getFormattedWhatsAppMessage = () => {
     const promoLink = getPromoLink();
     const candidate = activeScorecardData.candidateName || 'Johan';
 
     return `🌐 ${promoLink}\n` +
-      `👆 *KLIK LINK DI ATAS UNTUK MEMBUKA APLIKASI INTERVIEW AI*\n\n` +
+      `👆 *KLIK LINK DI ATAS BUAT TES MENTAL INTERVIEW LAWAN AI GRATIS!*\n\n` +
       `*🔥 SCORECARD EVALUASI INTERVIEW STAR (${candidate})*\n\n` +
       `⭐ Skor STAR: *${activeScorecardData.score}/100* (${activeScorecardData.tier || 'TIER S+'})\n` +
       `👑 Judul: *${activeScorecardData.personaTitle}*\n` +
-      `🏷️ Stiker: *${activeScorecardData.sticker || '🔥 MENYALA ABANGKUH 🔥'}*\n\n` +
+      `🏷️ Stiker: *${activeScorecardData.sticker || '🔥 MENYALA ABANGKUH 🔥'}*\n` +
+      `🔮 Ramalan HRD: _"${getFunnyCatPrediction(activeScorecardData.score)}"_\n\n` +
       `📊 *Rincian Nilai STAR:*\n` +
-      `• Situation: ${activeScorecardData.situation}% (Gercep Parah)\n` +
-      `• Task: ${activeScorecardData.task}% (No Drama)\n` +
-      `• Action: ${activeScorecardData.action}% (Sat-Set Gaspol)\n` +
-      `• Result: ${activeScorecardData.result}% (Penting Cuan)\n\n` +
-      `📸 *[FILE GAMBAR SCORECARD STAR (JPG 1080x1920) DILAMPIRKAN]*\n` +
-      `File kartu Scorecard STAR format JPG resolusi tinggi (1080x1920) dilampirkan langsung di pesan ini.\n\n` +
-      `🎁 *Mau coba uji mental interview lawan AI & dapet Scorecard kayak gini?*\n` +
-      `👉 *Cobain Simulasi Gratis di sini (Klik Link):*\n` +
+      `• Situation: ${activeScorecardData.situation}% (Gercep Parah ⚡)\n` +
+      `• Task: ${activeScorecardData.task}% (Anti Drama Club 🎯)\n` +
+      `• Action: ${activeScorecardData.action}% (Sat-Set Gaspol 🚀)\n` +
+      `• Result: ${activeScorecardData.result}% (Auto Cuan Bos 💸)\n\n` +
+      `📄 *[FILE PDF SCORECARD STAR — SEMUA LINK BISA DIKLIK!]*\n` +
+      `Buka file PDF Scorecard di pesan ini — semua tombol link di dalam PDF bisa langsung diklik!\n\n` +
+      `🎁 *Berani adu mental lawan AI HRD & dapet Kartu Skor kocak kayak gini?*\n` +
+      `👉 *Klik & Cobain Gratis Tanpa Login di sini:*\n` +
       `${promoLink}`;
   };
 
@@ -308,6 +317,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
 
     return 'unsupported';
+  };
+
+  // Manual download PDF Interaktif (Gabungan Teks Evaluasi STAR + Scorecard dengan Link Aktif Bisa Diklik)
+  const handleDownloadPDF = () => {
+    exportScorecardToPDF(activeScorecardData, true);
+    setFeedbackMsg('✅ File PDF Scorecard STAR (dengan Link Aktif Bisa Diklik) berhasil diunduh!');
+    try {
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+    } catch {}
   };
 
   // Manual download JPG 1080x1920 (Gabungan Teks Evaluasi STAR + Scorecard)
@@ -427,24 +445,23 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       : `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
   };
 
-  // EKSEKUSI UTAMA: Melampirkan Teks Scorecard Evaluasi Interview STAR dan Kartu Scorecard langsung ke pesan WhatsApp
-  // dengan tautan aktif https://interview-ai-wheat-one.vercel.app yang langsung bisa diklik untuk membuka aplikasi
+  // EKSEKUSI UTAMA: Melampirkan File PDF Scorecard Interaktif (Link Aktif Bisa Diklik) + Teks Evaluasi langsung ke WhatsApp
   const handleSendWhatsApp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanPhone = getCleanWaPhone();
     const waMessage = getFormattedWhatsAppMessage();
 
-    // 1. Selalu buat file gambar JPG gabungan (Teks Evaluasi STAR + Scorecard) secara sinkron dari skor TERBARU yang didapat
+    // 1. Buat file PDF Scorecard interaktif (Link Aktif Bisa Diklik) secara sinkron dari skor TERBARU
     let fileToShare: File | null = null;
     try {
-      fileToShare = createScorecardJPGFileSync(activeScorecardData, true);
-      setCachedJpgFile(fileToShare);
+      fileToShare = createScorecardPDFFileSync(activeScorecardData, true);
+      setCachedPdfFile(fileToShare);
     } catch (err) {
-      console.warn('Error generating synchronous file to share:', err);
-      fileToShare = cachedJpgFile;
+      console.warn('Error generating synchronous PDF file to share:', err);
+      fileToShare = cachedPdfFile || cachedJpgFile;
     }
 
-    // 2. Panggil Web Share API SEBAGAI OPERASI PERTAMA untuk mengirim FILE SCORECARD + TEKS LENGKAP BERSAMAAN ke WhatsApp
+    // 2. Panggil Web Share API SEBAGAI OPERASI PERTAMA untuk mengirim FILE PDF SCORECARD + TEKS LENGKAP BERSAMAAN ke WhatsApp
     if (!cleanPhone && fileToShare) {
       const shareResult = await shareFileAndTextOnMobile(fileToShare, waMessage);
       if (shareResult === 'aborted') {
@@ -456,7 +473,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         setIsCopied(true);
         setTimeout(() => setIsCopied(false), 4000);
         setFeedbackMsg(
-          `✅ Berhasil! Teks Evaluasi STAR & Scorecard (Skor ${activeScorecardData.score}/100) telah dikirimkan bersamaan ke WhatsApp (teks juga otomatis tersalin di clipboard).`
+          `✅ Berhasil! File PDF Scorecard Ber-Link Aktif & Teks Evaluasi STAR (Skor ${activeScorecardData.score}/100) telah dikirimkan ke WhatsApp!`
         );
         try {
           confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
@@ -467,26 +484,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
     setTarget('whatsapp');
 
-    // 3. Fallback: Salin gambar gabungan (Teks Evaluasi STAR + Scorecard) ke clipboard terlebih dahulu selagi user gesture aktif
-    if (cachedPngBlob && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
-      try {
-        await navigator.clipboard.write([
-          new ClipboardItem({ 'image/png': cachedPngBlob })
-        ]);
-        setIsCopiedImage(true);
-      } catch (err) {
-        console.warn('Background clipboard write error:', err);
-      }
-    }
+    // 3. Unduh file PDF Scorecard Interaktif (Link Aktif Bisa Diklik) ke perangkat
+    exportScorecardToPDF(activeScorecardData, true);
 
-    // 4. Unduh file JPG gabungan (Teks Evaluasi STAR + Scorecard) ke perangkat
-    exportScorecardToJPG(activeScorecardData, true);
-
-    // 5. Buka WhatsApp dengan teks pesan lengkap & link aktif https://interview-ai-wheat-one.vercel.app
+    // 4. Buka WhatsApp dengan teks pesan lengkap & link aktif https://interview-ai-wheat-one.vercel.app
     const waUrl = getWhatsAppTargetUrl(cleanPhone, waMessage);
     
     setIsDesktopGuideActive(true);
-    setFeedbackMsg('🚀 WhatsApp terbuka! Teks Scorecard Evaluasi Interview STAR, Kartu Scorecard, dan link aktif https://interview-ai-wheat-one.vercel.app telah disiapkan.');
+    setFeedbackMsg('🚀 WhatsApp terbuka & File PDF Scorecard (Link Aktif Bisa Diklik) telah diunduh untuk dilampirkan!');
 
     try {
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
@@ -530,9 +535,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 {target === 'instagram' && 'Bagikan ke Instagram'}
                 {target === 'whatsapp' && (
                   <span className="flex items-center gap-1.5">
-                    <span>Lampirkan Scorecard ke WhatsApp</span>
+                    <span>Lampirkan Scorecard PDF ke WhatsApp</span>
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono font-bold border border-emerald-500/40">
-                      JPG 1080x1920 HD
+                      PDF LINK AKTIF 📄
                     </span>
                   </span>
                 )}
@@ -569,7 +574,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               Pilih tujuan untuk langsung mengirimkan <strong>Scorecard</strong> milik <strong className="text-white">{candidateName}</strong> beserta tautan aktif:
             </p>
 
-            {/* Pilihan 1: WhatsApp (Langsung Kirim Scorecard + Teks Evaluasi STAR saat diklik) */}
+            {/* Pilihan 1: WhatsApp (Langsung Kirim Scorecard PDF Link Aktif + Teks Evaluasi STAR saat diklik) */}
             <button
               onClick={() => {
                 handleSendWhatsApp();
@@ -584,16 +589,43 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   <div className="text-xs sm:text-sm font-black text-white group-hover:text-emerald-300 transition-colors flex flex-wrap items-center gap-1.5">
                     <span>Bagikan ke WhatsApp</span>
                     <span className="text-[9.5px] bg-emerald-400 text-slate-950 px-2 py-0.5 rounded-full font-mono font-black shadow">
-                      OTOMATIS LAMPIRKAN GAMBAR 📸
+                      OTOMATIS PDF LINK AKTIF 📄
                     </span>
                   </div>
                   <div className="text-[11px] text-emerald-200/90 mt-0.5 font-medium">
-                    File JPG resolusi tinggi (1080x1920) otomatis dilampirkan di chat WhatsApp
+                    File PDF Scorecard (semua tombol link di kartu bisa diklik!) dikirim ke chat WhatsApp
                   </div>
                 </div>
               </div>
               <span className="text-[11px] font-black text-slate-950 bg-emerald-400 px-3 py-1.5 rounded-xl shrink-0 shadow-md">
                 PILIH ➔
+              </span>
+            </button>
+
+            {/* Pilihan Cepat: Unduh Langsung File PDF Scorecard Ber-Link Aktif */}
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              className="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-cyan-950/50 via-blue-950/40 to-slate-900/80 border border-cyan-400/50 hover:border-cyan-300 transition-all group hover:scale-[1.01] active:scale-[0.99] text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                  <FileText className="w-5 h-5 text-yellow-300" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-bold text-white group-hover:text-cyan-300 transition-colors flex flex-wrap items-center gap-1.5">
+                    <span>Unduh Scorecard Format PDF</span>
+                    <span className="text-[9.5px] bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 px-2 py-0.5 rounded-full font-mono font-bold">
+                      LINK BISA DIKLIK ✨
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    Simpan file PDF Scorecard ke HP / Laptop dengan link aktif yang bisa diklik
+                  </div>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-slate-950 bg-cyan-300 px-2.5 py-1 rounded-lg shrink-0">
+                Unduh
               </span>
             </button>
 
@@ -710,6 +742,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={handleDownloadPDF}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-950 bg-cyan-300 hover:bg-cyan-200 px-3 py-1.5 rounded-xl cursor-pointer transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-950" />
+                    <span>Unduh PDF (Link Aktif)</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleDownloadJPG}
                     className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-xl cursor-pointer transition-colors"
                   >
@@ -823,14 +863,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs sm:text-sm font-black text-white">Scorecard Evaluasi STAR + Kartu</span>
+                  <span className="text-xs sm:text-sm font-black text-white">Scorecard Evaluasi STAR (PDF Interaktif)</span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-bold border border-emerald-500/40">
-                    JPG HD (SIAP KIRIM)
+                    PDF LINK AKTIF 📄
                   </span>
                 </div>
                 <div className="text-[11.5px] text-emerald-300 mt-1 flex items-center gap-1.5 font-bold">
                   <Paperclip className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Otomatis Dilampirkan + Link Aktif Bisa Diklik:</span>
+                  <span>Semua Link di Dalam PDF Langsung Bisa Diklik:</span>
                 </div>
                 <div className="mt-1.5">
                   <a
@@ -847,12 +887,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 mt-2">
                   <button
                     type="button"
-                    onClick={handleCopyImageToClipboard}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-300 hover:text-white bg-cyan-950/60 border border-cyan-500/40 hover:border-cyan-400 px-3 py-1.5 rounded-xl cursor-pointer transition-colors shadow-sm"
-                    title="Foto kartu Scorecard otomatis tertempel di bawah teks pesan"
+                    onClick={handleDownloadPDF}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-black text-slate-950 bg-emerald-400 hover:bg-emerald-300 px-3 py-1.5 rounded-xl cursor-pointer transition-colors shadow-sm"
                   >
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>{isCopiedImage ? 'Foto Otomatis Siap Terlampir! ✨' : 'Foto Siap Tertempel di Bawah Teks 📸'}</span>
+                    <FileText className="w-3.5 h-3.5 text-slate-950" />
+                    <span>Unduh PDF (Link Aktif)</span>
                   </button>
 
                   <button
@@ -973,12 +1012,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   <div className="text-left leading-tight">
                     <div className="flex items-center gap-2">
                       <span className="text-sm sm:text-base font-black uppercase tracking-tight text-slate-950">
-                        Kirim ke WhatsApp (Scorecard + Teks)
+                        Kirim ke WhatsApp (PDF Link Aktif + Teks)
                       </span>
                       <span className="text-xs">🚀</span>
                     </div>
                     <span className="text-[11px] text-slate-900 font-bold block mt-0.5">
-                      Kartu Scorecard JPG HD &amp; teks evaluasi STAR (Skor {activeScorecardData.score}/100) dikirim bersamaan ke WhatsApp
+                      File PDF Scorecard Ber-Link Aktif &amp; teks evaluasi STAR (Skor {activeScorecardData.score}/100) dikirim bersamaan ke WhatsApp
                     </span>
                   </div>
                 </button>

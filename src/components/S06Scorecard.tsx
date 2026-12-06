@@ -2,7 +2,12 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { JobFieldId } from '../types/interview';
 import { JOB_FIELDS } from '../data/mockData';
 import { MascotCat } from './MascotCat';
-import { exportScorecardToPNG, exportScorecardToJPG } from '../utils/canvasExport';
+import {
+  exportScorecardToPNG,
+  exportScorecardToJPG,
+  exportScorecardToPDF,
+  getFunnyCatPrediction,
+} from '../utils/canvasExport';
 import { evaluateInterviewAnswers } from '../utils/evaluationEngine';
 import { 
   ArrowLeft, 
@@ -13,7 +18,7 @@ import {
   Smartphone, 
   Sparkles, 
   ShieldCheck, 
-  QrCode,
+  FileText,
   Flame,
   PartyPopper,
   Zap,
@@ -212,6 +217,7 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
   const [vibeTemplate, setVibeTemplate] = useState<VibeTemplate>('neon');
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [isCopiedCaption, setIsCopiedCaption] = useState(false);
+  const [isPdfDownloaded, setIsPdfDownloaded] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>('stickers');
 
@@ -242,20 +248,21 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
   // Format pesan teks Scorecard Evaluasi Interview STAR lengkap untuk WhatsApp & Instagram
   const captionText =
     `🌐 ${promoUrl}\n` +
-    `👆 *KLIK LINK DI ATAS UNTUK MEMBUKA APLIKASI INTERVIEW AI*\n\n` +
+    `👆 *KLIK LINK DI ATAS BUAT TES MENTAL INTERVIEW LAWAN AI GRATIS!*\n\n` +
     `*🔥 SCORECARD EVALUASI INTERVIEW STAR (${candidateName || 'Johan'})*\n\n` +
     `⭐ Skor STAR: *${evalResult.overallScore}/100* (${selectedPersona.tier})\n` +
     `👑 Judul: *${selectedPersona.title}*\n` +
-    `🏷️ Stiker: *${activeSticker}*\n\n` +
+    `🏷️ Stiker: *${activeSticker}*\n` +
+    `🔮 Ramalan HRD: _"${getFunnyCatPrediction(evalResult.overallScore)}"_\n\n` +
     `📊 *Rincian Nilai STAR:*\n` +
-    `• Situation: ${evalResult.situationScore}% (Gercep Parah)\n` +
-    `• Task: ${evalResult.taskScore}% (No Drama)\n` +
-    `• Action: ${evalResult.actionScore}% (Sat-Set Gaspol)\n` +
-    `• Result: ${evalResult.resultScore}% (Penting Cuan)\n\n` +
-    `📸 *[FILE GAMBAR SCORECARD STAR (JPG 1080x1920) DILAMPIRKAN]*\n` +
-    `File kartu Scorecard STAR format JPG resolusi tinggi (1080x1920) dilampirkan langsung di pesan ini.\n\n` +
-    `🎁 *Mau coba uji mental interview lawan AI & dapet Scorecard kayak gini?*\n` +
-    `👉 *Cobain Simulasi Gratis di sini (Klik Link):*\n` +
+    `• Situation: ${evalResult.situationScore}% (Gercep Parah ⚡)\n` +
+    `• Task: ${evalResult.taskScore}% (Anti Drama Club 🎯)\n` +
+    `• Action: ${evalResult.actionScore}% (Sat-Set Gaspol 🚀)\n` +
+    `• Result: ${evalResult.resultScore}% (Auto Cuan Bos 💸)\n\n` +
+    `📄 *[FILE PDF SCORECARD STAR — SEMUA LINK BISA DIKLIK!]*\n` +
+    `Buka file PDF Scorecard terlampir — tombol link di dalam PDF langsung aktif & bisa diklik!\n\n` +
+    `🎁 *Berani adu mental lawan AI HRD & dapet Kartu Skor kocak kayak gini?*\n` +
+    `👉 *Klik & Cobain Gratis Tanpa Login di sini:*\n` +
     `${promoUrl}`;
 
   const handleCopyCaption = () => {
@@ -277,6 +284,39 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
     setActiveSticker(AVAILABLE_STICKERS[nextIndex]);
   };
 
+  const buildScorecardPayload = () => ({
+    candidateName: candidateName || 'Johan Pratama',
+    jobTrack: fieldObj.title,
+    score: evalResult.overallScore,
+    personaTitle: selectedPersona.title,
+    personaQuote: selectedPersona.quote,
+    personaEmoji: selectedPersona.emoji,
+    verdict: evalResult.verdict,
+    catComment: selectedPersona.catComment,
+    sticker: activeSticker,
+    tier: selectedPersona.tier,
+    situation: evalResult.situationScore,
+    task: evalResult.taskScore,
+    action: evalResult.actionScore,
+    result: evalResult.resultScore,
+    vibeTemplate,
+    showSafeZones,
+  });
+
+  const handleDownloadPDF = () => {
+    try {
+      confetti({
+        particleCount: 95,
+        spread: 80,
+        origin: { y: 0.6 },
+      });
+    } catch {}
+
+    exportScorecardToPDF(buildScorecardPayload(), true);
+    setIsPdfDownloaded(true);
+    setTimeout(() => setIsPdfDownloaded(false), 3000);
+  };
+
   const handleDownloadPNG = () => {
     try {
       confetti({
@@ -286,24 +326,7 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
       });
     } catch {}
 
-    exportScorecardToPNG({
-      candidateName: candidateName || 'Johan Pratama',
-      jobTrack: fieldObj.title,
-      score: evalResult.overallScore,
-      personaTitle: selectedPersona.title,
-      personaQuote: selectedPersona.quote,
-      personaEmoji: selectedPersona.emoji,
-      verdict: evalResult.verdict,
-      catComment: selectedPersona.catComment,
-      sticker: activeSticker,
-      tier: selectedPersona.tier,
-      situation: evalResult.situationScore,
-      task: evalResult.taskScore,
-      action: evalResult.actionScore,
-      result: evalResult.resultScore,
-      vibeTemplate,
-      showSafeZones,
-    });
+    exportScorecardToPNG(buildScorecardPayload());
   };
 
   const handleDownloadJPG = () => {
@@ -315,24 +338,7 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
       });
     } catch {}
 
-    exportScorecardToJPG({
-      candidateName: candidateName || 'Johan Pratama',
-      jobTrack: fieldObj.title,
-      score: evalResult.overallScore,
-      personaTitle: selectedPersona.title,
-      personaQuote: selectedPersona.quote,
-      personaEmoji: selectedPersona.emoji,
-      verdict: evalResult.verdict,
-      catComment: selectedPersona.catComment,
-      sticker: activeSticker,
-      tier: selectedPersona.tier,
-      situation: evalResult.situationScore,
-      task: evalResult.taskScore,
-      action: evalResult.actionScore,
-      result: evalResult.resultScore,
-      vibeTemplate,
-      showSafeZones,
-    });
+    exportScorecardToJPG(buildScorecardPayload());
   };
 
   const [shareInitialTarget, setShareInitialTarget] = useState<'select' | 'instagram' | 'whatsapp'>('select');
@@ -463,7 +469,7 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
                   </span>
                 </div>
                 <span className="text-[11px] font-bold text-amber-100 block mt-0.5 drop-shadow-sm">
-                  Pamerin ke WhatsApp & IG Story (Format JPG HD) 😻
+                  Kirim PDF Link Aktif ke WhatsApp / IG 😻📄
                 </span>
               </div>
             </button>
@@ -526,7 +532,7 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
           }`}
         >
           <Share2 className="w-4 h-4" />
-          <span>📲 Bagikan & Unduh (JPG/PNG)</span>
+          <span>📲 Bagikan &amp; Unduh PDF (Link Aktif)</span>
         </button>
       </div>
 
@@ -579,10 +585,29 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
             <span className="text-emerald-400 font-semibold">1080 x 1920 Proportional</span>
           </div>
 
-          {/* Kotak Teks Scorecard Evaluasi Interview STAR (Terintegrasi di Atas Kartu Visual seperti Hasil Ekspor WhatsApp & Instagram) */}
-          <div className="w-full max-w-[420px] mb-2.5 rounded-3xl p-[2px] bg-gradient-to-r from-emerald-400 via-cyan-400 to-blue-500 shadow-[0_12px_35px_rgba(6,182,212,0.25)]">
-            <div className="p-3.5 sm:p-4 rounded-[22px] bg-gradient-to-br from-[#071d24] via-[#0b192a] to-[#0f172a] text-slate-100 space-y-2">
-              <div className="text-xs sm:text-sm font-black text-emerald-400 leading-tight">
+          {/* Kotak Teks Scorecard Evaluasi Interview STAR (Terintegrasi di Atas Kartu Visual seperti Hasil Ekspor PDF Ber-Link Aktif) */}
+          <div className="w-full max-w-[420px] mb-2.5 rounded-3xl p-[2px] bg-gradient-to-r from-emerald-400 via-cyan-400 to-rose-500 shadow-[0_14px_38px_rgba(6,182,212,0.28)]">
+            <div className="p-3.5 sm:p-4 rounded-[22px] bg-gradient-to-br from-[#071d26] via-[#0d1930] to-[#0f172a] text-slate-100 space-y-2">
+              {/* Tombol Link Eye-Catching Paling Atas */}
+              <a
+                href="https://interview-ai-wheat-one.vercel.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-gradient-to-r from-emerald-600 via-cyan-600 to-blue-600 hover:from-emerald-500 hover:via-cyan-500 hover:to-blue-500 border-2 border-cyan-200/80 shadow-[0_0_20px_rgba(34,211,238,0.45)] transition-all hover:scale-[1.01] cursor-pointer"
+                title="Klik untuk langsung membuka aplikasi https://interview-ai-wheat-one.vercel.app"
+              >
+                <span className="text-[10px] sm:text-[10.5px] font-mono font-black text-white underline decoration-yellow-300 decoration-2 truncate">
+                  🌐 https://interview-ai-wheat-one.vercel.app
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-yellow-300 text-slate-950 text-[9px] font-black shrink-0 shadow">
+                  👆 BUKA!
+                </span>
+              </a>
+              <div className="text-[9.5px] font-extrabold text-yellow-300 tracking-tight">
+                👆 KLIK TOMBOL DI ATAS BUAT LANGSUNG TES INTERVIEW LAWAN AI GRATIS!
+              </div>
+
+              <div className="text-xs sm:text-sm font-black text-emerald-400 leading-tight pt-0.5">
                 🔥 SCORECARD EVALUASI INTERVIEW STAR ({candidateName || 'Johan'})
               </div>
               <div className="space-y-0.5 text-[11px] font-bold">
@@ -600,31 +625,33 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
               <div className="border-t border-slate-700/60 pt-1.5 space-y-0.5 text-[10.5px]">
                 <div className="font-black text-sky-400">📊 Rincian Nilai STAR:</div>
                 <div className="text-slate-200 font-semibold pl-1 space-y-0.5">
-                  <div>• Situation: {evalResult.situationScore}% (Gercep Parah)</div>
-                  <div>• Task: {evalResult.taskScore}% (No Drama)</div>
-                  <div>• Action: {evalResult.actionScore}% (Sat-Set Gaspol)</div>
-                  <div>• Result: {evalResult.resultScore}% (Penting Cuan)</div>
+                  <div>• Situation: {evalResult.situationScore}% (Gercep Parah ⚡)</div>
+                  <div>• Task: {evalResult.taskScore}% (Anti Drama Club 🎯)</div>
+                  <div>• Action: {evalResult.actionScore}% (Sat-Set Gaspol 🚀)</div>
+                  <div>• Result: {evalResult.resultScore}% (Auto Cuan Bos 💸)</div>
                 </div>
               </div>
 
-              <div className="border-t border-slate-700/60 pt-1.5 space-y-1 text-[10px]">
+              <div className="border-t border-slate-700/60 pt-1.5 space-y-1.5 text-[10px]">
                 <div className="font-extrabold text-emerald-300">
-                  📸 [KARTU SCORECARD STAR (JPG HD) TERLAMPIR DI BAWAH]
+                  🎁 Pengen tau gaya interview lo masuk Tier S+ atau kena roasting Kucing HRD?
                 </div>
-                <div className="font-bold text-slate-100">
-                  🎁 Mau coba uji mental interview lawan AI &amp; dapet Scorecard kayak gini?
-                </div>
-                <div className="font-bold text-sky-200">
-                  👉 Cobain Simulasi Gratis di sini (Klik Link Aktif):
+                <div className="font-black text-yellow-300">
+                  👉 Klik Tombol Eye-Catching di Bawah Ini (Gratis Tanpa Login!):
                 </div>
                 <a
                   href="https://interview-ai-wheat-one.vercel.app"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400 text-[11px] font-mono font-black text-sky-300 hover:text-white hover:bg-cyan-500/35 underline decoration-2 transition-all shadow-[0_0_15px_rgba(34,211,238,0.3)] cursor-pointer"
+                  className="group flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 hover:from-amber-400 hover:via-rose-400 hover:to-pink-500 border-2 border-yellow-200 shadow-[0_6px_22px_rgba(244,63,94,0.5)] transition-all hover:scale-[1.015] active:scale-[0.99] cursor-pointer"
                   title="Klik untuk langsung membuka aplikasi https://interview-ai-wheat-one.vercel.app"
                 >
-                  <span>🌐 https://interview-ai-wheat-one.vercel.app</span>
+                  <span className="text-[10px] sm:text-[10.5px] font-mono font-black text-white underline decoration-yellow-200 decoration-2 truncate">
+                    🌐 https://interview-ai-wheat-one.vercel.app
+                  </span>
+                  <span className="px-2.5 py-1 rounded-xl bg-yellow-300 text-slate-950 text-[9.5px] font-black shrink-0 shadow-md">
+                    🔥 COBA GRATIS!
+                  </span>
                 </a>
               </div>
             </div>
@@ -638,18 +665,17 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
             </div>
 
             {/* Inner Story Canvas Container */}
-            <div className={`relative w-full h-full rounded-[28px] p-4 flex flex-col justify-between overflow-hidden text-slate-100 ${currentStyles.bg} border ${currentStyles.border}`}>
-              {/* Background ambient glow */}
+            <div className={`relative w-full h-full rounded-[28px] p-3.5 flex flex-col justify-between overflow-hidden text-slate-100 ${currentStyles.bg} border-2 ${currentStyles.border}`}>
+              {/* Background ambient glow & playful sparkles */}
               <div className={`absolute top-1/4 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full bg-gradient-to-tr ${currentStyles.glow} blur-3xl pointer-events-none`} />
+              <div className="absolute -bottom-10 -right-10 w-56 h-56 rounded-full bg-pink-500/15 blur-3xl pointer-events-none" />
 
               {/* Instagram Story Safe Zones Overlay */}
               {showSafeZones && (
                 <div className="absolute inset-0 z-30 pointer-events-none">
-                  {/* Top IG Header zone */}
                   <div className="h-16 border-b-2 border-dashed border-rose-500/70 bg-rose-500/15 flex items-end justify-center pb-1">
                     <span className="text-[9px] font-mono font-bold text-rose-300">AREA TERTUTUP PROFILE IG</span>
                   </div>
-                  {/* Bottom IG Reply bar zone */}
                   <div className="absolute bottom-0 left-0 right-0 h-20 border-t-2 border-dashed border-rose-500/70 bg-rose-500/15 flex items-start justify-center pt-1">
                     <span className="text-[9px] font-mono font-bold text-rose-300">AREA TERTUTUP REPLY BAR IG</span>
                   </div>
@@ -658,187 +684,190 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
 
               {/* Story Header */}
               <div className="relative z-10 pt-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[9px] font-mono">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between text-[8.5px] font-mono">
+                  <div className="flex items-center gap-1">
                     <span className="font-black tracking-wider text-cyan-400">INTERVIEWAI</span>
-                    <span className="text-slate-400">• GEN-Z EDITION</span>
+                    <span className="text-pink-400 font-extrabold">• EDISI GAUL VIRAL ✨</span>
                   </div>
-                  <span className="text-emerald-400 font-extrabold flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                  <span className="text-emerald-300 font-extrabold flex items-center gap-1 bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-400/40">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    LOLOS VERIFIKASI ⚡
+                    RESMI DIUJI AI HRD ⚡
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
                   <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-600 to-cyan-500 flex items-center justify-center text-xs font-black text-white shadow-md">
+                    <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-pink-500 via-indigo-500 to-cyan-400 border border-white/80 flex items-center justify-center text-xs font-black text-white shadow-md">
                       {candidateName ? candidateName.charAt(0).toUpperCase() : 'J'}
                     </div>
                     <div>
                       <span className="text-xs font-black text-white block leading-tight">
                         {candidateName || 'Johan Pratama'}
                       </span>
-                      <span className="text-[9px] font-mono text-cyan-300 font-bold block leading-none">
-                        ROLE: {(fieldObj.title || 'Accounting').toUpperCase()} • READY TO HIRE
+                      <span className="text-[8.5px] font-mono text-cyan-300 font-bold block leading-none">
+                        ROLE: {(fieldObj.title || 'Administrasi').toUpperCase()} • SIAP KERJA
                       </span>
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/30 text-[9px] font-black font-mono text-amber-300">
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-[8.5px] font-black font-mono text-yellow-300">
                     👑 {selectedPersona.tier}
                   </span>
                 </div>
               </div>
 
               {/* Hero Score & Mascot Cat Area */}
-              <div className="relative z-10 my-auto py-1.5">
+              <div className="relative z-10 my-auto py-1">
                 {/* Floating Stiker Lucu Gaul di atas Card (Bisa Diganti 1-Klik) */}
-                <div className="flex justify-center -mb-2 relative z-20">
+                <div className="flex justify-center -mb-2.5 relative z-20">
                   <button
                     type="button"
                     onClick={handleCycleSticker}
-                    className="px-3.5 py-1 rounded-full bg-gradient-to-r from-rose-500 via-pink-500 to-amber-500 text-white text-[10px] font-black shadow-lg shadow-pink-500/30 border border-white/40 rotate-[-3deg] hover:scale-110 active:scale-95 transition-transform cursor-pointer group"
+                    className="px-3.5 py-1 rounded-full bg-gradient-to-r from-rose-500 via-pink-500 to-amber-500 text-white text-[10px] font-black shadow-lg shadow-pink-500/35 border-2 border-white/80 rotate-[-2.5deg] hover:scale-110 active:scale-95 transition-transform cursor-pointer group"
                     title="Klik langsung untuk mengganti stiker gaul!"
                   >
                     <span className="group-hover:underline">{activeSticker}</span>
-                    <span className="text-[8px] opacity-80 block font-normal leading-none mt-0.5">tap ganti ↻</span>
+                    <span className="text-[7.5px] text-yellow-200 block font-mono font-bold leading-none mt-0.5">
+                      ★ tap ganti stiker ↻ ★
+                    </span>
                   </button>
                 </div>
 
-                <div className="p-3 rounded-2xl bg-slate-900/85 border border-slate-700/80 shadow-xl backdrop-blur-sm">
-                  <div className="flex items-center justify-between">
+                <div className="p-3 pt-4 rounded-2xl bg-slate-900/90 border-2 border-cyan-500/35 shadow-xl backdrop-blur-sm">
+                  <div className="flex items-center justify-between gap-1">
                     {/* Score */}
                     <div>
+                      <span className="text-[8px] font-mono font-extrabold text-amber-300 block mb-0.5">
+                        🏆 SKOR UJI MENTAL AI HRD:
+                      </span>
                       <div className="flex items-baseline">
-                        <span className="text-5xl font-black text-white tracking-tight leading-none">
+                        <span className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-cyan-300 tracking-tight leading-none">
                           {evalResult.overallScore}
                         </span>
-                        <span className="text-lg font-bold text-slate-500 font-mono">
+                        <span className="text-base font-bold text-slate-400 font-mono ml-0.5">
                           /100
                         </span>
                       </div>
-                      <div className="text-[9.5px] font-bold text-emerald-400 mt-1 flex items-center gap-1">
-                        <span>✦ {evalResult.verdict} • {evalResult.tier} ✦</span>
+                      <div className="text-[8.5px] font-bold text-emerald-400 mt-1">
+                        ✦ {evalResult.verdict} • {selectedPersona.tier} ✦
                       </div>
                     </div>
 
-                    {/* Mascot Cat Graphic with Speech Bubble */}
-                    <div className="shrink-0 -mr-1 relative">
-                      {/* Speech Bubble */}
-                      <div className="absolute -top-3.5 -left-10 bg-white text-slate-900 text-[8.5px] font-black px-2 py-0.5 rounded-full shadow-md border border-slate-200 rotate-[-5deg] whitespace-nowrap z-20">
-                        {selectedPersona.catComment}
+                    {/* Mascot Cat Graphic with Full Comic Speech Bubble (Tidak terpotong!) */}
+                    <div className="shrink-0 -mr-1 relative pt-3">
+                      <div className="absolute -top-3.5 right-1 w-40 bg-yellow-100 text-slate-950 text-[8px] font-extrabold px-2 py-1 rounded-xl shadow-md border-2 border-amber-400 leading-tight z-20">
+                        <span>{selectedPersona.catComment}</span>
+                        <span className="absolute -bottom-1.5 right-7 w-2.5 h-2.5 bg-yellow-100 border-r-2 border-b-2 border-amber-400 rotate-45" />
                       </div>
-                      <MascotCat size={95} />
+                      <MascotCat size={92} />
                     </div>
                   </div>
 
-                  {/* Persona Judul Gaul & Kocak: Otomatis Terbentuk Sesuai Skor */}
-                  <div className="mt-2.5 p-2.5 rounded-xl bg-slate-950/90 border border-amber-500/40 shadow-inner space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-extrabold text-amber-300">
-                      <div className="flex items-center gap-1.5 truncate">
+                  {/* Persona Judul Gaul & Kocak */}
+                  <div className="mt-2 p-2 rounded-xl bg-slate-950/95 border border-amber-400/45 shadow-inner space-y-0.5">
+                    <div className="flex items-center justify-between text-[10.5px] font-extrabold text-yellow-300">
+                      <div className="flex items-center gap-1 truncate">
                         <span>{selectedPersona.emoji}</span>
                         <span className="truncate">{selectedPersona.title}</span>
                       </div>
-                      <span className="text-[8px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-mono shrink-0">
-                        Otomatis {evalResult.overallScore}%
+                      <span className="text-[8px] px-1.5 py-0.2 rounded bg-amber-500/25 text-yellow-200 font-mono shrink-0">
+                        Skor {evalResult.overallScore}%
                       </span>
                     </div>
-                    <p className="text-[9.5px] text-slate-300 italic leading-snug">
-                      "{selectedPersona.quote}"
+                    <p className="text-[9px] text-slate-200 italic leading-snug">
+                      &ldquo;{selectedPersona.quote}&rdquo;
                     </p>
                   </div>
 
-                  {/* 4 Pillars Compact Grid dengan Bahasa Gaul */}
-                  <div className="grid grid-cols-2 gap-1.5 mt-2.5">
-                    <div className="p-1.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[8.5px]">
+                  {/* Pita Lucu Ramalan Kucing HRD */}
+                  <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-purple-500/25 via-pink-500/20 to-amber-500/20 border border-pink-400/40 text-[8.5px] font-extrabold text-pink-200 leading-tight">
+                    🔮 Ramalan HRD: {getFunnyCatPrediction(evalResult.overallScore)}
+                  </div>
+
+                  {/* 4 Pillars Compact Grid dengan Progress Bar Warna-Warni */}
+                  <div className="grid grid-cols-2 gap-1.5 mt-2">
+                    <div className="p-1.5 rounded-lg bg-slate-950/95 border border-slate-800 text-[8.5px] space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-mono font-bold">SITUATION</span>
-                        <span className="text-emerald-400 font-bold font-mono">{evalResult.situationScore}%</span>
+                        <span className="text-slate-300 font-mono font-bold">SITUATION</span>
+                        <span className="text-emerald-400 font-black font-mono">{evalResult.situationScore}%</span>
                       </div>
-                      <span className="text-[8px] text-slate-400 block mt-0.5 font-medium">⚡ Gercep Parah</span>
+                      <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-emerald-400 rounded-full" style={{ width: `${evalResult.situationScore}%` }} />
+                      </div>
+                      <span className="text-[7.5px] text-slate-400 block font-semibold">⚡ Gercep Parah</span>
                     </div>
 
-                    <div className="p-1.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[8.5px]">
+                    <div className="p-1.5 rounded-lg bg-slate-950/95 border border-slate-800 text-[8.5px] space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-mono font-bold">TASK</span>
-                        <span className="text-blue-400 font-bold font-mono">{evalResult.taskScore}%</span>
+                        <span className="text-slate-300 font-mono font-bold">TASK</span>
+                        <span className="text-blue-400 font-black font-mono">{evalResult.taskScore}%</span>
                       </div>
-                      <span className="text-[8px] text-slate-400 block mt-0.5 font-medium">🎯 No Drama</span>
+                      <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-blue-400 rounded-full" style={{ width: `${evalResult.taskScore}%` }} />
+                      </div>
+                      <span className="text-[7.5px] text-slate-400 block font-semibold">🎯 Anti Drama Club</span>
                     </div>
 
-                    <div className="p-1.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[8.5px]">
+                    <div className="p-1.5 rounded-lg bg-slate-950/95 border border-slate-800 text-[8.5px] space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-mono font-bold">ACTION</span>
-                        <span className="text-teal-400 font-bold font-mono">{evalResult.actionScore}%</span>
+                        <span className="text-slate-300 font-mono font-bold">ACTION</span>
+                        <span className="text-teal-400 font-black font-mono">{evalResult.actionScore}%</span>
                       </div>
-                      <span className="text-[8px] text-slate-400 block mt-0.5 font-medium">🛠️ Sat-Set Gaspol</span>
+                      <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-teal-400 rounded-full" style={{ width: `${evalResult.actionScore}%` }} />
+                      </div>
+                      <span className="text-[7.5px] text-slate-400 block font-semibold">🚀 Sat-Set Gaspol</span>
                     </div>
 
-                    <div className="p-1.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[8.5px]">
+                    <div className="p-1.5 rounded-lg bg-slate-950/95 border border-slate-800 text-[8.5px] space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-mono font-bold">RESULT</span>
-                        <span className="text-purple-400 font-bold font-mono">{evalResult.resultScore}%</span>
+                        <span className="text-slate-300 font-mono font-bold">RESULT</span>
+                        <span className="text-purple-400 font-black font-mono">{evalResult.resultScore}%</span>
                       </div>
-                      <span className="text-[8px] text-slate-400 block mt-0.5 font-medium">📈 Penting Cuan</span>
+                      <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-purple-400 rounded-full" style={{ width: `${evalResult.resultScore}%` }} />
+                      </div>
+                      <span className="text-[7.5px] text-slate-400 block font-semibold">💸 Auto Cuan Bos</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Story Footer & QR Box - Eye Catching Neon CTA (Seluruh area & URL bisa diklik langsung membuka aplikasi) */}
-              <a
-                href="https://interview-ai-wheat-one.vercel.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="relative z-10 block rounded-2xl p-[1.5px] bg-gradient-to-r from-emerald-400 via-cyan-400 to-blue-500 shadow-[0_0_25px_rgba(6,182,212,0.35)] hover:scale-[1.01] active:scale-[0.99] transition-transform cursor-pointer group"
-                title="Klik untuk langsung membuka aplikasi https://interview-ai-wheat-one.vercel.app"
-              >
-                <div className="p-2.5 rounded-[14px] bg-gradient-to-br from-slate-950 via-[#071a26] to-[#0b1528] flex items-center justify-between gap-2.5 relative overflow-hidden">
-                  {/* Subtle ambient light sweep */}
-                  <div className="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-cyan-500/15 blur-xl pointer-events-none" />
-
-                  <div className="min-w-0 flex-1 space-y-1">
-                    {/* Eye-Catching Header Badge */}
-                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-emerald-500/25 to-teal-500/20 border border-emerald-400/50 shadow-sm">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                      <span className="text-[8.5px] font-black bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 bg-clip-text text-transparent uppercase tracking-wider leading-none">
-                        🔥 COBA SIMULASI INTERVIEW AI GRATIS
+              {/* EYE-CATCHING VIRAL LINK CTA CARD (Tanpa QR & Tanpa Bar Hijau Bawah — Semua Bisa Diklik!) */}
+              <div className="relative z-10 space-y-1.5">
+                <a
+                  href="https://interview-ai-wheat-one.vercel.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-2xl p-[2px] bg-gradient-to-r from-yellow-400 via-rose-500 to-cyan-400 shadow-[0_0_28px_rgba(244,63,94,0.45)] hover:scale-[1.015] active:scale-[0.99] transition-all cursor-pointer group"
+                  title="Klik untuk langsung membuka aplikasi https://interview-ai-wheat-one.vercel.app"
+                >
+                  <div className="p-2.5 rounded-[14px] bg-gradient-to-br from-slate-950 via-[#1a1640] to-[#122248] space-y-1.5 text-center relative overflow-hidden">
+                    <div className="inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full bg-yellow-400/20 border border-yellow-300/60">
+                      <span className="text-[8px] font-black text-yellow-200 tracking-tight">
+                        🔥 BERANI ADU MENTAL LAWAN AI HRD? COBA GRATIS! 😂
                       </span>
                     </div>
 
-                    {/* Highlighted URL Pill */}
-                    <div className="block px-2 py-1 rounded-lg bg-gradient-to-r from-cyan-500/25 via-blue-600/25 to-indigo-500/25 border border-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.25)] group-hover:border-cyan-300 transition-all">
-                      <span className="text-[9.5px] font-mono font-black text-cyan-300 group-hover:text-white underline decoration-cyan-400 drop-shadow-[0_1px_4px_rgba(34,211,238,0.6)] tracking-tight whitespace-nowrap block">
+                    {/* 3D Glossy Eye-Catching Link Button */}
+                    <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 group-hover:from-amber-400 group-hover:via-rose-400 group-hover:to-pink-500 border-2 border-yellow-200 shadow-[0_6px_18px_rgba(244,63,94,0.5)] transition-all">
+                      <span className="text-[8.5px] font-mono font-black text-white underline decoration-yellow-200 decoration-2 truncate">
                         🌐 https://interview-ai-wheat-one.vercel.app
                       </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-yellow-300 text-slate-950 text-[8px] font-black shrink-0 shadow">
+                        👆 KLIK TES! 🚀
+                      </span>
                     </div>
 
-                    <span className="text-[8px] text-cyan-200/80 font-medium block leading-none pl-0.5">
-                      ⚡ Scan QR atau klik link buat tes mental interview bareng!
-                    </span>
+                    <div className="text-[7.5px] font-bold text-cyan-200 leading-none">
+                      ⚡ 100% Gratis Tanpa Login • Langsung Dapet Kartu Skor Lucumu!
+                    </div>
                   </div>
+                </a>
 
-                  {/* Mini Crisp QR Code with Neon Frame */}
-                  <div className="flex flex-col items-center shrink-0 bg-gradient-to-b from-white to-cyan-50 p-1.5 rounded-xl shadow-[0_0_15px_rgba(255,255,255,0.25)] border-2 border-cyan-300">
-                    <QrCode className="w-8 h-8 text-slate-950" />
-                    <span className="text-[6.5px] font-black font-mono text-slate-900 tracking-tighter uppercase mt-0.5 leading-none">
-                      SCAN GRATIS
-                    </span>
-                  </div>
+                <div className="text-[7px] text-slate-500 text-center font-medium leading-none pb-0.5">
+                  Terenkripsi &amp; Terverifikasi STAR Matrix v4.2 • AI Interview Simulation System
                 </div>
-              </a>
-
-              {/* Bar Klik Link Biru di Bawah Footer (Sesuai Scorecard Gabungan) */}
-              <a
-                href="https://interview-ai-wheat-one.vercel.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="relative z-10 mt-1.5 block px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500 hover:bg-emerald-500/30 transition-colors text-center cursor-pointer"
-                title="Klik untuk langsung membuka aplikasi https://interview-ai-wheat-one.vercel.app"
-              >
-                <span className="text-[8.5px] font-extrabold text-emerald-300 underline decoration-emerald-400">
-                  👇 KLIK LINK BIRU https://interview-ai-wheat-one.vercel.app DI BAWAH INI 👇
-                </span>
-              </a>
+              </div>
             </div>
           </div>
 
@@ -852,12 +881,12 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
               <div className="text-left leading-tight">
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm sm:text-base font-black block tracking-tight uppercase text-white drop-shadow">
-                    Bagikan Scorecard Gaul
+                    Bagikan Scorecard PDF
                   </span>
                   <span className="text-xs">🔥</span>
                 </div>
                 <span className="text-[11px] text-amber-100 font-bold block mt-0.5 drop-shadow-sm">
-                  Pamerin ke WhatsApp & IG Story (JPG 1080x1920) 😻
+                  Kirim PDF Ber-Link Aktif ke WhatsApp / IG 😻📄
                 </span>
               </div>
             </div>
@@ -866,7 +895,26 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
             </span>
           </button>
 
-          {/* Quick Dual Download Buttons below phone mockup */}
+          {/* Primary PDF Download Button (With Clickable Links) + JPG/PNG Options */}
+          <button
+            type="button"
+            onClick={handleDownloadPDF}
+            className="w-full max-w-[420px] mt-2.5 flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 border-2 border-cyan-200/80 text-white font-black text-xs sm:text-sm transition-all shadow-xl shadow-cyan-500/30 hover:scale-[1.015] active:scale-[0.99] cursor-pointer"
+            title="Unduh Scorecard format PDF dengan Link Aktif yang langsung bisa diklik"
+          >
+            {isPdfDownloaded ? (
+              <>
+                <Check className="w-4 h-4 text-yellow-300" />
+                <span>✓ PDF Scorecard (Link Aktif) Terunduh!</span>
+              </>
+            ) : (
+              <>
+                <FileText className="w-4 h-4 text-yellow-300" />
+                <span>📄 Unduh Scorecard PDF (Link Bisa Diklik)</span>
+              </>
+            )}
+          </button>
+
           <div className="w-full max-w-[420px] grid grid-cols-2 gap-2 mt-2">
             <button
               onClick={handleDownloadJPG}
@@ -1140,13 +1188,26 @@ export const S06Scorecard: React.FC<S06ScorecardProps> = ({
                         Bagikan Scorecard ke WhatsApp / Instagram 🔥
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-white text-rose-600 text-[10px] font-mono font-black shadow-sm animate-pulse">
-                        JPG HD 📸
+                        PDF LINK AKTIF 📄
                       </span>
                     </div>
                     <span className="text-xs text-amber-100 font-bold block mt-1 drop-shadow-sm">
-                      Biar HRD & temen se-circle tau gaya interview STAR lu yang menyala abangkuh! 😻✨
+                      Kirim Scorecard PDF ber-link aktif ke WhatsApp / IG biar temen langsung klik! 😻✨
                     </span>
                   </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadPDF}
+                  className="w-full flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 border-2 border-cyan-200/80 text-white font-black text-xs sm:text-sm transition-all shadow-lg cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-yellow-300" />
+                  <span>
+                    {isPdfDownloaded
+                      ? '✓ File PDF Scorecard (Link Aktif) Berhasil Diunduh!'
+                      : '📄 Unduh Format PDF (Semua Link di Kartu Bisa Diklik)'}
+                  </span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2.5">
